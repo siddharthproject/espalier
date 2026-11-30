@@ -53,6 +53,9 @@ def main(argv: list[str] | None = None) -> int:
     from espalier.rules import frame_rule
     rules += [frame_rule(d.qualify(r.step), r.text, r.writes) for d in designs for r in d.rules
               if r.writes is not None and r.step is not None]
+    from espalier.rules import check_rule
+    rules += [check_rule(d.qualify(r.step) if r.step else d.flow, r.text, r.check) for d in designs for r in d.rules
+              if r.check is not None]
 
     world: Any = None
     spans: list[annotate.Span] = []
@@ -81,6 +84,35 @@ def main(argv: list[str] | None = None) -> int:
             for line in _identity_lint(Path(args.rules)):
                 if whole is not None:
                     whole.warnings.append(line)
+        from espalier.exhaustive import check_exhaustive
+        from espalier.receipt import FAILED
+        for node_id, found in check_exhaustive(d, Path(args.code)).items():
+            node = next((n for n in receipts[d.flow].nodes if n.node_id == node_id), None)
+            if node is not None:
+                node.problems += found
+                node.verdict = FAILED
+        stray: dict[str, set[str]] = {}
+        for s in spans:
+            if s.unwatched and (s.node_id in d.node_ids):
+                stray.setdefault(s.node_id, set()).update(s.unwatched)
+        for node_id, paths in stray.items():
+            node = next((n for n in receipts[d.flow].nodes if n.node_id == node_id), None)
+            if node is not None:
+                node.problems.append(f"changes {', '.join(sorted(paths)[:4])}, which the harness's watch(...) doesn't cover, so "
+                                     "no rule or %% writes line can see it. Watch it too, or keep that state out of the box.")
+                node.verdict = FAILED
+        if d.does:  # once a design names effects, a box may only have the ones it names
+            for node in receipts[d.flow].nodes:
+                if node.node_id == d.flow:
+                    continue
+                allowed = set(d.does.get(d.local(node.node_id), []))
+                for kind, where in sorted(boundaries.effects.get(node.node_id, {}).items()):
+                    if kind not in allowed:
+                        node.problems.append(f"has a {kind} effect ({where}), but the design doesn't say this box does {kind}. "
+                                             f"Add it: `%% does {d.local(node.node_id)}: {', '.join(sorted(allowed | {kind}))}`, "
+                                             "or take the effect out of the box.")
+                        node.verdict = FAILED
+        _edge_coverage(d, receipts[d.flow], spans, world)
         from espalier.rules import unused_writes
         for r in d.rules:
             if r.writes is not None and r.step is not None and not r.implicit:
@@ -101,6 +133,11 @@ def main(argv: list[str] | None = None) -> int:
     for layer in sorted(layers, key=lambda x: x.flow.count("."), reverse=True):  # deepest first, so it rolls all the way up
         roll_up(receipts[parent_of(layer)], receipts[layer.flow], why_varies.get(layer.flow))
 
+    from espalier.codes import tag
+    for r in receipts.values():
+        for n in r.nodes:
+            n.problems = [tag(p) for p in n.problems]
+            n.warnings = [tag(w) for w in n.warnings]
     (args.out / "receipt.md").write_text("\n\n---\n\n".join(render_markdown(receipts[d.flow]) for d in designs))
     layer_links = {d.flow: f"layer-{d.flow}.html" for d in layers}
     for d in designs:
@@ -128,6 +165,40 @@ def main(argv: list[str] | None = None) -> int:
 
     print("\n\n".join(render_markdown(receipts[d.flow]) for d in designs) if args.verbose else _one_line(receipt, args.out))
     return 0 if receipt.passed else 1
+
+
+def _edge_coverage(design: Design, receipt: Any, spans: list[annotate.Span], world: Any) -> None:
+    """Every comparison with a whole number in a `%% check` names an edge; some run must sit on each side of it.
+    The compiler works the cases out from the design, so no one has to remember the boundaries."""
+    from espalier.expressions import edges, env, evaluate, parse
+    from espalier.receipt import FAILED
+    from espalier.rules import RunContext
+    by_id = {s.span_id: s for s in spans}
+    for r in design.rules:
+        if r.check is None:
+            continue
+        node_id = design.qualify(r.step) if r.step else design.flow
+        mine = [s for s in spans if s.node_id == node_id and not s.overridden]
+        node = next((n for n in receipt.nodes if n.node_id == node_id), None)
+        if node is None or not mine:
+            continue
+        for edge in edges(parse(r.check)):
+            side = parse(edge.side)
+            seen: set[Any] = set()
+            for s in mine:
+                root = s
+                while root.parent_id is not None and root.parent_id in by_id and root.node_id != design.flow:
+                    root = by_id[root.parent_id]
+                try:
+                    seen.add(evaluate(side, env(RunContext(span=s, root=root, world=world))))
+                except Exception:  # noqa: BLE001
+                    continue
+            missing = [v for v in edge.need if v not in seen]
+            if missing:
+                node.problems.append(
+                    f"no run puts `{edge.side}` at {' or '.join(str(m) for m in missing)}, the edge of "
+                    f"`{edge.side} {edge.op} {edge.limit}` in “{r.check}”. Add a case at {edge.need[0]} and one at {edge.need[1]}.")
+                node.verdict = FAILED
 
 
 def _identity_lint(path: Path) -> list[str]:

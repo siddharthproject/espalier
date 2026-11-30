@@ -304,8 +304,8 @@ class Project:
         for flow in self.designs():
             design = self.draft(flow)
             for r in design.rules:
-                if r.writes is not None:
-                    continue  # a `%% writes` line: the compiler checks it itself, nobody writes a definition
+                if r.writes is not None or r.check is not None:
+                    continue  # a `%% writes` or `%% check` line: the compiler checks it itself, nobody writes a definition
                 node_id = design.qualify(r.step) if r.step else flow
                 if (node_id, " ".join(r.text.lower().split())) in have:
                     continue
@@ -390,19 +390,54 @@ class Project:
 
     # --- checking -------------------------------------------------------------------
 
-    def check(self, flow: str, cases: int | None = None, mutate: bool | None = None) -> dict[str, Any]:
+    def inputs_key(self, flow: str, cases: int | None = None) -> str:
+        """A hash of everything a compile of this flow depends on: its designs, the code, the checks, the compiler
+        tests, the case count, the Python version and the compiler itself. Same key, same receipt."""
+        import hashlib
+        import platform
+        h = hashlib.sha256()
+        files = [self.design_path(n) for n in [flow, *self.layers(flow)]]
+        files += [self.design_path(flow).with_suffix(".feature")]
+        files += [self.root / self.config[k] for k in ("rules", "harness", "steps")]
+        code = self.root / self.config["code"]
+        files += sorted(code.rglob("*.py")) if code.is_dir() else [code]
+        files += sorted((PACKAGE_ROOT / "espalier").glob("*.py"))
+        for f in files:
+            if f.is_file() and "__pycache__" not in f.parts:
+                h.update(str(f).encode() + b"\0" + f.read_bytes() + b"\0")
+        h.update(f"{cases or self.config['cases']}|{platform.python_version()}".encode())
+        return h.hexdigest()[:20]
+
+    def check(self, flow: str, cases: int | None = None, mutate: bool | None = None, fresh: bool = False) -> dict[str, Any]:
         """Compile one flow: run the code against its design. Returns the receipt summary (also saved to disk).
 
         With a mutation gate (``"mutation_gate": 1.0`` in espalier.json, or ``mutate=True``), a compile that passes
         then plants small bugs in every box and fails unless the compile catches at least that share of them.
         """
-        summary = self._check(flow, cases)
+        out = self.state / "receipts" / flow
+        key = self.inputs_key(flow, cases)
+        cache = out / "cache.json"
+        cached = json.loads(cache.read_text()) if cache.exists() and not fresh else {}
+        if cached.get("key") == key and "summary" in cached:
+            summary = {**cached["summary"], "cached": True}  # nothing it depends on changed: reuse the compile
+        else:
+            summary = self._check(flow, cases)
+            if "error" not in summary:
+                out.mkdir(parents=True, exist_ok=True)
+                cache.write_text(json.dumps({"key": key, "summary": summary}, default=str))
         gate = self.config.get("mutation_gate")
         if mutate is True and gate is None:
             gate = 1.0
         if mutate is False or gate is None or not summary.get("passed"):
             return summary
-        data = self.mutate(flow, per_box=10_000, limit=10_000)  # a gate covers every site in every box
+        gated = out / "mutation.json"
+        previous = json.loads(gated.read_text()) if gated.exists() and not fresh else {}
+        if previous.get("key") == key and previous.get("complete"):
+            data = previous  # the same code, checks and design were already graded
+        else:
+            data = self.mutate(flow, per_box=10_000, limit=10_000)  # a gate covers every site in every box
+            data["key"], data["complete"] = key, True
+            gated.write_text(json.dumps(data, indent=2))
         if not data["total"]:
             return summary
         from espalier.mutate import hint
@@ -421,9 +456,10 @@ class Project:
             summary["passed"] = False
             summary["summary"] = f"DOESN'T COMPILE · {line}"
             blind = bool(self.config.get("isolate_checks"))  # the verifier must not learn the code from the hint
-            summary["problems"] = summary.get("problems", []) + [
+            from espalier.codes import tag
+            summary["problems"] = summary.get("problems", []) + [tag(
                 f"{data['labels'].get(m['box'], m['box'])}: a planted bug got through"
-                + ("" if blind else f": {m['change']} ({m['file']}:{m['line']})") + f". {hint(m['kind'])}"
+                + ("" if blind else f": {m['change']} ({m['file']}:{m['line']})") + f". {hint(m['kind'])}")
                 for m in data["mutants"] if m["outcome"] == "survived"]
         else:
             at_box = data.get("killed_at_box", 0)
@@ -785,7 +821,7 @@ class Project:
             for layer in [flow, *self.layers(flow)]:
                 design = self.draft(layer)
                 for r in design.rules:
-                    if r.writes is None and r.text not in rules:
+                    if r.writes is None and r.check is None and r.text not in rules:
                         where = design.label(design.qualify(r.step)) if r.step else "the whole flow"
                         gaps.append(f"rule “{r.text}” ({where}) has no definition in {self.config['rules']}")
         return gaps

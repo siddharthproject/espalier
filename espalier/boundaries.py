@@ -46,6 +46,27 @@ DEFAULT_NONDETERMINISTIC = [
 ]
 _BUILTINS = set(dir(builtins))
 
+# What kind of effect a call is, for `%% does box: ...` lines (effect systems, as in Koka: the design names
+# what each box may do to the world beyond the state it writes).
+EFFECT_KINDS = [
+    ("llm", ["*.messages.create", "*.chat.completions.create", "*.responses.create"]),
+    ("network", ["requests.*", "httpx.*", "*client.get", "*client.post", "*client.put", "*client.delete",
+                 "urllib.request.*", "socket.*", "smtplib.*"]),
+    ("database", ["*.execute", "*.executemany", "*.commit"]),
+    ("files", ["open", "*.write_text", "*.write_bytes", "*.read_text", "*.read_bytes", "os.remove", "os.unlink", "shutil.*"]),
+    ("processes", ["subprocess.*", "os.system", "os.popen", "os.exec*", "os.spawn*"]),
+    ("output", ["print"]),
+    ("clock", ["time.time", "datetime.now", "datetime.utcnow", "*.now", "*.utcnow", "date.today"]),
+    ("randomness", ["random.*", "uuid.uuid1", "uuid.uuid4", "uuid1", "uuid4", "os.urandom", "secrets.*"]),
+]
+
+
+def effect_kind(call: str) -> str | None:
+    for kind, patterns in EFFECT_KINDS:
+        if any(fnmatch.fnmatchcase(call, p) for p in patterns):
+            return kind
+    return None
+
 # Libraries whose use is a design decision (where data lives, who is called, what it costs). Using one
 # in a flow that records decisions, with no decision mentioning it, is an undeclared decision.
 DECISION_LIBRARIES = {
@@ -74,6 +95,7 @@ class Boundaries:
     functions_walked: int = 0
     libraries: dict[str, dict[str, str]] = field(default_factory=dict)  # box -> {library: file:line}
     writes: dict[str, list[str]] = field(default_factory=dict)  # box -> state it changes ("file:line  world.reviews.append")
+    effects: dict[str, dict[str, str]] = field(default_factory=dict)  # box -> {effect kind: "file:line  call"}
 
     def of_kind(self, kind: str) -> list[Finding]:
         return [f for f in self.findings if f.kind == kind]
@@ -193,6 +215,9 @@ def check_boundaries(design: Design, code_root: Path) -> Boundaries:
         base = _base_name(call.func)  # only a name imported from the library counts, not self.requests
         if library in DECISION_LIBRARIES and base in func.imports and func.imports[base].split(".")[0] == library:
             result.libraries.setdefault(own(box) or design.flow, {}).setdefault(library, f"{func.file}:{call.lineno}")
+        kind = effect_kind(text)
+        if kind and box is not None:
+            result.effects.setdefault(own(box) or box, {}).setdefault(kind, f"{func.file}:{call.lineno}  {text}")
         if _matches(text, nondet_patterns) and own(box) not in allowed_nondet and box not in allowed_nondet:
             report("nondeterminism", text, func, call.lineno, box, path)
         if _matches(text, io_patterns):

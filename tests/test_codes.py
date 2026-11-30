@@ -1,0 +1,53 @@
+"""Stable error codes: every problem kind gets a code and `esp explain <code>` says why and how to fix it."""
+from espalier.codes import CODES, code_for, explain, tag
+
+
+def test_messages_get_their_codes_once():
+    assert tag("rule “x” broke in 3 of 4 runs") .startswith("[E0006] ")
+    assert tag(tag("rule “x” broke in 3 of 4 runs")).count("[E0006]") == 1
+    assert code_for("store['audit'] changed between 'a' finishing and 'b' starting, outside every box").code == "E0009"
+    assert code_for("Amount above zero?: a planted bug got through. No case sits right at this limit").code == "E0013"
+    assert tag("something new") == "something new"
+
+
+def test_every_code_is_unique_and_explained():
+    assert len({c.code for c in CODES}) == len(CODES)
+    text = explain("E0005")
+    assert "decision" in text.lower() and "Fix:" in text and "choose(" in text
+    assert "Known codes" in explain("E9999")
+
+
+def test_an_unchanged_project_reuses_its_compile_and_a_change_recompiles(tmp_path):
+    import subprocess
+    from espalier.workspace import Project
+    from tests.test_frame import CODE, DESIGN, HARNESS, VALUE_RULE
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    p = Project.init(tmp_path, flow="shop")
+    (tmp_path / "src").mkdir(exist_ok=True)
+    (tmp_path / "src" / "__init__.py").write_text("")
+    (tmp_path / "src" / "shop.py").write_text(CODE)
+    (tmp_path / "checks").mkdir(exist_ok=True)
+    (tmp_path / "checks" / "harness.py").write_text(HARNESS)
+    (tmp_path / "checks" / "rules.py").write_text(VALUE_RULE)
+    p.save_draft("shop", DESIGN.replace("store.orders", "store.*").replace(
+        "flowchart LR", "%% rule keep: stores the total it was given\nflowchart LR"))
+    first = p.check("shop")
+    assert first["passed"] and not first.get("cached")
+    assert p.check("shop").get("cached")
+    assert not p.check("shop", fresh=True).get("cached")
+    (tmp_path / "src" / "shop.py").write_text(CODE.replace("n * 10", "n * 11"))
+    changed = p.check("shop")
+    assert not changed.get("cached") and not changed["passed"] is None
+
+
+def test_the_simplest_failing_run_is_shown_first():
+    from espalier.annotate import Span
+    from espalier.checks import check_rules
+    from espalier.design import parse_design
+    from espalier.rules import Rule
+    design = parse_design("%% flow: f\n%% rule s: never negative\nflowchart LR\n    s[Step]\n")
+    spans = [Span(node_id="f.s", span_id=i, parent_id=None, start_seq=i, end_seq=i + 100,
+                  inputs={"items": list(range(n))}, output=-1) for i, n in enumerate([40, 9, 2, 25], 1)]
+    rule = Rule("f.s", "never negative", lambda ctx: f"{len(ctx.inputs['items'])} items gave {ctx.output}")
+    result = check_rules([rule], spans, design, None)[0]
+    assert result.examples[0] == "2 items gave -1"

@@ -153,3 +153,14 @@ def test_identity_checks_on_recorded_values_are_flagged(project: Project):
     result = project.check("shop")
     assert any("compares by identity" in w for w in result["warnings"]), result["warnings"]
     assert sum("compares by identity" in w for w in result["warnings"]) == 1   # `is not None` is fine
+
+
+def test_a_box_changing_state_nobody_watches_does_not_compile(project: Project):
+    project.save_draft("shop", DESIGN.replace("store.orders", "store.*").replace(
+        "flowchart LR", "%% rule keep: stores the total it was given\nflowchart LR"))
+    (project.root / "checks" / "rules.py").write_text(VALUE_RULE)
+    (project.root / "src" / "shop.py").write_text(CODE.replace(
+        '@node("shop.price")\ndef price(store, n):', 'AUDIT = []\n\n@node("shop.price")\ndef price(store, n, log=AUDIT):\n    log.append(n)'))
+    result = project.check("shop")
+    assert not result["passed"]
+    assert any("[E0019]" in p and "log" in p and "Price it" in p for p in result["problems"]), result["problems"]

@@ -31,6 +31,7 @@ class Span:
     overridden: bool = False  # a test replaced this step's behavior (see override); its own rules skip it
     before: Any = None  # the watched state (see watch) when the step started, if the harness watches any
     after: Any = None  # ... and when it finished
+    unwatched: list[str] = field(default_factory=list)  # state the step changed that watch(...) doesn't cover
 
 
 class Recorder:
@@ -116,6 +117,7 @@ class node:  # noqa: N801 — lowercase so it reads as an annotation: @node("flo
                 target, forced = _override_for(node_id, fn, args, kwargs)
                 region = node(node_id)
                 region._open(_bind(signature, args, kwargs), overridden=forced)
+                region._watch_reach(signature, args, kwargs)
                 try:
                     result = target(*args, **kwargs)
                     if inspect.isawaitable(result):
@@ -135,6 +137,7 @@ class node:  # noqa: N801 — lowercase so it reads as an annotation: @node("flo
             target, forced = _override_for(node_id, fn, args, kwargs)
             region = node(node_id)
             region._open(_bind(signature, args, kwargs), overridden=forced)
+            region._watch_reach(signature, args, kwargs)
             try:
                 result = target(*args, **kwargs)
             except BaseException as exc:
@@ -185,10 +188,40 @@ class node:  # noqa: N801 — lowercase so it reads as an annotation: @node("flo
         self._token = _current.set(self._span)
         self._t0 = time.monotonic()
 
+    def _watch_reach(self, signature: inspect.Signature, args: tuple[Any, ...], kwargs: dict[str, Any]) -> None:
+        """Note the state this step can reach (self's attributes and its arguments) that watch(...) doesn't cover,
+        so a change to it is reported instead of passing unseen (like a sanitizer for effects)."""
+        self._reach = None
+        if self._span is None or _watch is None:
+            return
+        try:
+            watched = _reachable_ids(_watch())
+            bound = signature.bind(*args, **kwargs)
+            bound.apply_defaults()  # a default like log=AUDIT is state the step can change too
+        except Exception:  # noqa: BLE001
+            return
+        reach: dict[str, Any] = {}
+        for name, value in bound.arguments.items():
+            if name in ("self", "cls") and hasattr(value, "__dict__"):
+                for attr, v in vars(value).items():
+                    if id(v) not in watched and not callable(v):
+                        reach[f"self.{attr}"] = v
+            elif id(value) not in watched and isinstance(value, (list, dict, set)) or (
+                    hasattr(value, "__dict__") and not isinstance(value, type) and id(value) not in watched
+                    and not callable(value)):
+                reach[name] = value
+        if reach:
+            self._reach = (reach, _snapshot(reach))
+
     def _close(self, output: Any = None, error: BaseException | None = None) -> None:
         span = self._span
         if span is None:
             return
+        reach = getattr(self, "_reach", None)
+        if reach is not None:
+            live, before = reach
+            from espalier.rules import state_changes
+            span.unwatched = state_changes(before, _snapshot(live))
         span.duration_s = time.monotonic() - self._t0
         span.end_seq = _recorder.next_seq() if _recorder else None
         span.output = _snapshot(output)  # as it was when the step finished, not after later steps change it
@@ -196,6 +229,24 @@ class node:  # noqa: N801 — lowercase so it reads as an annotation: @node("flo
         span.error = repr(error) if error else None
         if self._token is not None:
             _current.reset(self._token)
+
+
+def _reachable_ids(root: Any, depth: int = 4) -> set[int]:
+    """Ids of every container and object inside the watched state (to a few levels)."""
+    seen: set[int] = set()
+    stack = [(root, 0)]
+    while stack:
+        v, d = stack.pop()
+        if id(v) in seen or d > depth:
+            continue
+        seen.add(id(v))
+        if isinstance(v, dict):
+            stack += [(x, d + 1) for x in v.values()]
+        elif isinstance(v, (list, tuple, set)):
+            stack += [(x, d + 1) for x in v]
+        elif hasattr(v, "__dict__") and not isinstance(v, type):
+            stack += [(x, d + 1) for x in vars(v).values()]
+    return seen
 
 
 def _snapshot(value: Any) -> Any:

@@ -133,6 +133,21 @@ def outside_rule(node_id: str, text: str, spans: list) -> "Rule":
     return Rule(node_id=node_id, description=text, fn=between)
 
 
+def check_rule(node_id: str, text: str, expr: str) -> "Rule":
+    """The rule a design's ``%% check box: <expression>`` line stands for, evaluated by the compiler."""
+    from espalier.expressions import env, evaluate, parse
+    tree = parse(expr)
+
+    def check(ctx: RunContext) -> str | None:
+        try:
+            ok = evaluate(tree, env(ctx))
+        except Exception as exc:  # noqa: BLE001
+            return f"`{expr}` could not be evaluated on this run: {type(exc).__name__}: {exc}"
+        return None if ok else f"`{expr}` is false on this run"
+
+    return Rule(node_id=node_id, description=text, fn=check)
+
+
 def unused_writes(allowed: list[str], spans: list) -> list[str]:
     """Paths a `%% writes` line allows that no recorded run of the box ever changed: either the line is wider
     than the box (a loose design hides effects behind it) or no case reaches that write."""

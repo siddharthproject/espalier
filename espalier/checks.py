@@ -210,6 +210,7 @@ def check_rules(rules: list[Rule], spans: list[Span], design: Design, world: Any
     for item in rules:
         result = RuleResult(rule=item)
         passing: list[RunContext] = []
+        failures: list[tuple[int, int, str, int]] = []
         reads: set[str] = set()
         for span in (s for s in spans if s.node_id == item.node_id and not s.overridden):
             root = _flow_root(span, by_id, design.flow)
@@ -227,11 +228,12 @@ def check_rules(rules: list[Rule], spans: list[Span], design: Design, world: Any
                 result.errors += 1
             if outcome:
                 result.failed += 1
-                if len(result.examples) < MAX_EXAMPLES:
-                    result.examples.append(str(outcome))
-                    result.example_spans.append(span.span_id)
+                failures.append((_size(span.inputs), span.start_seq, str(outcome), span.span_id))
             elif span.error is None:
                 passing.append(context)
+        for _size_key, _seq, message, span_id in sorted(failures)[:MAX_EXAMPLES]:  # simplest failing runs first
+            result.examples.append(message)
+            result.example_spans.append(span_id)
         result.reads = sorted(reads)
         if result.checked and not result.failed:
             if reads & {"output", "inputs", "before", "after"}:
@@ -243,6 +245,18 @@ def check_rules(rules: list[Rule], spans: list[Span], design: Design, world: Any
                 result.sensitivity = "insensitive"  # looks at nothing about the run, so it cannot fail
         results.append(result)
     return results
+
+
+def _size(value: Any) -> int:
+    """How big a run's inputs are, so the simplest counterexample is shown first (the idea behind shrinking in
+    QuickCheck and Hypothesis: a small failing case is the one a person can read and fix)."""
+    from espalier.receipt import compact
+    try:
+        text = json.dumps(compact(value, full=True), sort_keys=True, default=str)
+    except Exception:  # noqa: BLE001
+        text = repr(value)
+    digits = sum(len(x.lstrip("-0") or "0") for x in re.findall(r"-?\d+", text))
+    return len(text) * 4 + digits
 
 
 class _RuleCrash(str):

@@ -42,6 +42,8 @@ from pathlib import Path
 _ARROW = re.compile(r"\s*(?:-->|-\.->|==>)(?:\|[^|]*\|)?\s*")
 _NODE = re.compile(r"^\s*([A-Za-z_][\w-]*)\s*(?:([\[\(\{]+)(.*?)[\]\)\}]+)?\s*$")
 _FLOW = re.compile(r"^%%\s*flow:\s*([\w.-]+)\s*$")
+_CHECK = re.compile(r"^%%\s*check(?:\s+([A-Za-z_][\w-]*))?\s*:\s*(.+)$")
+_DOES = re.compile(r"^%%\s*does\s+([A-Za-z_][\w-]*)\s*:\s*(.+)$")
 _WRITES = re.compile(r"^%%\s*writes\s+([A-Za-z_][\w-]*)\s*:\s*(.+)$")
 _RULE = re.compile(r"^%%\s*rule(?:\s+([A-Za-z_][\w-]*))?\s*:\s*(.+)$")
 _DECISION = re.compile(
@@ -66,6 +68,7 @@ class DesignRule:
     text: str
     writes: list[str] | None = None  # set when the rule comes from a `%% writes box: ...` line (the frame rule)
     implicit: bool = False  # not written in the design: a decision with no writes line writes nothing
+    check: str | None = None  # set when the rule is a `%% check box: <expression>` the compiler evaluates itself
 
 
 FRAME_PREFIX = "changes nothing in the watched state"
@@ -114,6 +117,7 @@ class Design:
     comments: list[str] = field(default_factory=list)
     direction: str = "LR"
     decisions: list[Decision] = field(default_factory=list)
+    does: dict[str, list[str]] = field(default_factory=dict)  # %% does box: network, files (the effects it may have)
 
     @property
     def is_layer(self) -> bool:
@@ -183,6 +187,18 @@ def parse_design(text: str, where: str = "design") -> Design:
                 [o.strip() for o in options.split("|") if o.strip()] if options else [],
             ))
             continue
+        if match := _CHECK.match(line):
+            from espalier.expressions import ExpressionError, parse as parse_expression
+            expr = match.group(2).strip()
+            try:
+                parse_expression(expr)
+            except ExpressionError as exc:
+                raise DesignError(f"{where}: {exc}") from None
+            design.rules.append(DesignRule(match.group(1), f"check: {expr}", check=expr))
+            continue
+        if match := _DOES.match(line):
+            design.does[match.group(1)] = [p.strip().lower() for p in match.group(2).split(",") if p.strip()]
+            continue
         if match := _WRITES.match(line):
             paths = [p.strip() for p in match.group(2).split(",") if p.strip()]
             design.rules.append(DesignRule(match.group(1), writes_rule_text(paths), writes=paths))
@@ -227,6 +243,9 @@ def parse_design(text: str, where: str = "design") -> Design:
             raise DesignError(f"{where}: '%% origin: {value}' is not an origin Espalier knows. Use one of: {', '.join(ORIGINS)}.")
     if not design.flow:
         raise DesignError(f"{where}: missing '%% flow: <name>' line (it names the flow, e.g. '%% flow: checkout')")
+    for step in design.does:
+        if step not in design.labels:
+            raise DesignError(f"{where}: '%% does {step}' names a step that isn't in the design")
     for rule in design.rules:
         if rule.step is not None and rule.step not in design.labels:
             raise DesignError(f"{where}: rule for unknown step '{rule.step}': {rule.text}")
@@ -264,10 +283,14 @@ def render_mermaid(design: Design) -> str:
     for key, values in design.directives.items():
         if values:
             lines.append(f"%% {key}: {', '.join(values)}")
+    for step, kinds in design.does.items():
+        lines.append(f"%% does {step}: {', '.join(kinds)}")
     for rule in design.rules:
         if rule.writes is not None and (rule.step is None or rule.implicit):
             continue  # stands for the %% writes lines themselves, or for a decision's default
-        if rule.writes is not None:
+        if rule.check is not None:
+            lines.append(f"%% check {rule.step}: {rule.check}" if rule.step else f"%% check: {rule.check}")
+        elif rule.writes is not None:
             lines.append(f"%% writes {rule.step}: {', '.join(rule.writes)}")
         else:
             lines.append(f"%% rule {rule.step}: {rule.text}" if rule.step else f"%% rule: {rule.text}")

@@ -119,7 +119,7 @@ def test_inner_failure_rolls_up_to_your_box(project: Project):
     assert not result["passed"]
     save = next(n for n in result["nodes"] if n["id"] == "orders.save")
     assert save["verdict"] == "failed" and "inside, " in save["problems"][0]
-    assert any('[inner layer orders.save] Write record (orders.save.write): no code is annotated @node("orders.save.write")' in p
+    assert any('[inner layer orders.save] Write record (orders.save.write): [E0001] no code is annotated @node("orders.save.write")' in p
                for p in result["problems"])
 
 

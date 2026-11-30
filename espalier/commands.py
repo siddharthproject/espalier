@@ -35,6 +35,7 @@ Lower layers (how each box works; mostly filled in by the agent, always compiled
 """
 from __future__ import annotations
 
+import re
 import argparse
 import json
 import sys
@@ -134,7 +135,10 @@ def _run(args: argparse.Namespace) -> int:
         print(f"Draft of '{flow}' reset to the built version.")
         return 0
     if args.command in ("compile", "check"):
-        result = project.check(flow, mutate=True if getattr(args, "mutate", False) else None)
+        result = project.check(flow, mutate=True if getattr(args, "mutate", False) else None,
+                               fresh=bool(getattr(args, "fresh", False)))
+        if result.get("cached"):
+            print("Nothing changed since the last compile (same design, code, checks and compiler): reusing its receipt.")
         print(result.get("summary") or result.get("error"))
         for problem in result.get("problems", []):
             print(f"  - {problem}")
@@ -231,6 +235,10 @@ def _run(args: argparse.Namespace) -> int:
             print("Codex has no tool hooks, so the fence is compiling after it finishes (`esp build --compile`).")
         return 0
     if args.command == "explain":
+        if getattr(args, "topic", None) and re.match(r"^[Ee]\d{4}$", args.topic):
+            from espalier.codes import explain
+            print(explain(args.topic))
+            return 0
         _print_explain(project, args.flow)
         return 0
     if args.command == "questions":
@@ -359,6 +367,7 @@ def _parser() -> argparse.ArgumentParser:
     with_flow("discard", "drop the draft and go back to the built design")
     p = with_flow("compile", "compile the code against the draft design now (writes a receipt)")
     p.add_argument("--mutate", action="store_true", help="also plant bugs in every box; fail unless the compile catches them all")
+    p.add_argument("--fresh", action="store_true", help="compile even if nothing changed since the last compile")
     with_flow("check", argparse.SUPPRESS)  # the name before it was called compiling
     p = sub.add_parser("build", help="build the draft (Claude Code by default)")
     p.add_argument("--handoff", action="store_true", help="write a brief for your own coding agent instead")
@@ -380,7 +389,8 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--handoff", action="store_true", help="write a brief for your own agent instead of running Claude Code")
     p.add_argument("--agent", choices=["claude", "codex", "handoff"], help="which agent plans (default: \"agent\" in espalier.json)")
     p.add_argument("--compile", "--check", dest="check", action="store_true", help="after a hand-off: compile the plan")
-    with_flow("explain", "show your design and what is inside each box, by who decided it")
+    p = with_flow("explain", "show your design and what is inside each box, by who decided it; or explain a code: esp explain E0006")
+    p.add_argument("topic", nargs="?", help="an error code like E0006")
     p = sub.add_parser("setup", help="give an agent you run yourself the contract, the guard and the Espalier tools")
     p.add_argument("agent", nargs="?", default="claude", choices=["claude", "codex"])
     p = with_flow("mutate", "plant small bugs in each box's code and show the ones the compile does not notice")
