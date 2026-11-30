@@ -73,6 +73,7 @@ class Boundaries:
     findings: list[Finding] = field(default_factory=list)
     functions_walked: int = 0
     libraries: dict[str, dict[str, str]] = field(default_factory=dict)  # box -> {library: file:line}
+    writes: dict[str, list[str]] = field(default_factory=dict)  # box -> state it changes ("file:line  world.reviews.append")
 
     def of_kind(self, kind: str) -> list[Finding]:
         return [f for f in self.findings if f.kind == kind]
@@ -124,6 +125,12 @@ def check_boundaries(design: Design, code_root: Path) -> Boundaries:
         reported.add((kind, location, box))
         result.findings.append(Finding(kind, call, location, box, path))
 
+    def note_write(box: str, func: _Func, line: int, what: str) -> None:
+        entry = f"{func.file}:{line}  {what}"
+        bucket = result.writes.setdefault(own(box) or box, [])
+        if entry not in bucket:
+            bucket.append(entry)
+
     def walk(func: _Func, box: str | None, path: list[str]) -> None:
         key = (id(func.tree), box)
         if key in seen:
@@ -144,11 +151,15 @@ def check_boundaries(design: Design, code_root: Path) -> Boundaries:
             for stmt in tree.body:
                 visit(stmt, func, inner, path)
             return
-        if isinstance(tree, (ast.Assign, ast.AugAssign, ast.AnnAssign, ast.Delete)) and box is None:
+        if isinstance(tree, (ast.Assign, ast.AugAssign, ast.AnnAssign, ast.Delete)):
             targets = tree.targets if isinstance(tree, (ast.Assign, ast.Delete)) else [tree.target]
             for target in targets:
-                if isinstance(target, (ast.Subscript, ast.Attribute)) and _is_shared(target.value, func):
+                if not isinstance(target, (ast.Subscript, ast.Attribute)):
+                    continue
+                if box is None and _is_shared(target.value, func):
                     report("io", f"writes shared state {ast.unparse(target)}", func, tree.lineno, box, path)
+                elif box is not None and _is_visible_state(target.value, func):
+                    note_write(box, func, tree.lineno, ast.unparse(target))
         if isinstance(tree, ast.Call):
             handle_call(tree, func, box, path)
         for child in ast.iter_child_nodes(tree):
@@ -161,9 +172,11 @@ def check_boundaries(design: Design, code_root: Path) -> Boundaries:
             return
         if text in {"node", "espalier.node", "choose", "espalier.choose"} or _matches(text, ignore):
             return
-        if box is None and isinstance(call.func, ast.Attribute) and call.func.attr in _MUTATORS:
-            if _is_shared(call.func.value, func):
+        if isinstance(call.func, ast.Attribute) and call.func.attr in _MUTATORS:
+            if box is None and _is_shared(call.func.value, func):
                 report("io", f"changes shared state {ast.unparse(call.func)}", func, call.lineno, box, path)
+            elif box is not None and _is_visible_state(call.func.value, func):
+                note_write(box, func, call.lineno, ast.unparse(call.func))
         if text.startswith("getattr()") or text in _DYNAMIC or text.endswith(".import_module"):
             report("unresolved", ast.unparse(call.func), func, call.lineno, box, path)
             return
@@ -311,6 +324,47 @@ def _is_shared(expr: ast.expr, func: _Func) -> bool:
     # self.seen.append(...) where seen is a mutable class attribute of this class
     return bool(name in {"self", "cls"} and chain and func.cls and f"{func.cls}.{chain[0]}" in func.module_state
                 and not _assigned_on_instance(func, chain[0]))
+
+
+def _is_visible_state(expr: ast.expr, func: _Func) -> bool:
+    """Is ``expr`` state that outlives the call: reached through a parameter, self, or module state?
+    A box that changes such state has effects someone should check."""
+    current = expr
+    while isinstance(current, (ast.Subscript, ast.Attribute, ast.Call)):
+        current = current.func if isinstance(current, ast.Call) else current.value
+    if not isinstance(current, ast.Name):
+        return False
+    a = func.tree.args
+    params = {x.arg for x in [*a.posonlyargs, *a.args, *a.kwonlyargs, *([a.vararg] if a.vararg else []),
+                              *([a.kwarg] if a.kwarg else [])]}
+    roots = params | {"self", "cls"} | _aliases(func, params | {"self", "cls"})
+    return current.id in roots or _is_shared(expr, func)
+
+
+def _aliases(func: _Func, roots: set[str]) -> set[str]:
+    """Local names bound to state that outlives the call: ``w = self.world``, ``order = world.orders[oid]``,
+    ``ledger = w.ledger`` (followed through chains of such assignments)."""
+    found: set[str] = set()
+    changed = True
+    while changed:
+        changed = False
+        for st in ast.walk(func.tree):
+            if isinstance(st, ast.Assign) and len(st.targets) == 1 and isinstance(st.targets[0], ast.Name):
+                name, value = st.targets[0].id, st.value
+            elif isinstance(st, (ast.With, ast.AsyncWith)):
+                continue
+            elif isinstance(st, ast.NamedExpr) and isinstance(st.target, ast.Name):
+                name, value = st.target.id, st.value
+            else:
+                continue
+            base = value
+            while isinstance(base, (ast.Subscript, ast.Attribute)) or (
+                    isinstance(base, ast.Call) and isinstance(base.func, ast.Attribute) and base.func.attr in ("get", "setdefault")):
+                base = base.func.value if isinstance(base, ast.Call) else base.value
+            if isinstance(base, ast.Name) and base.id in roots | found and name not in found:
+                found.add(name)
+                changed = True
+    return found
 
 
 def _assigned_on_instance(func: _Func, attr: str) -> bool:

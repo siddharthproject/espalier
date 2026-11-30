@@ -22,7 +22,7 @@ from espalier.checks import check_conformance, check_coverage, check_replay, che
 from espalier.design import Design, load_design
 from espalier.layers import check_decisions, discover_layers, owned, parent_of, propagate_nondeterminism
 from espalier.receipt import (
-    Receipt, apply_decisions, apply_scenarios, build_receipt, render_html, render_json, render_markdown, roll_up,
+    Receipt, apply_decisions, apply_scenarios, build_receipt, gate_unchecked_writes, render_html, render_json, render_markdown, roll_up,
 )
 from espalier.rules import Rule, take_registered
 
@@ -31,6 +31,11 @@ def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv)
     if args.command == "scenarios":
         return _run_scenarios(args)
+    if args.command == "record":
+        harness = _load_module(args.harness, "esp_harness")
+        _, spans = _record(harness, args.cases, args.seed)
+        args.out.write_text(json.dumps(_portable(spans), default=str))
+        return 0
     if args.command not in ("compile", "check"):
         return 2
     args.out.mkdir(parents=True, exist_ok=True)
@@ -45,6 +50,9 @@ def main(argv: list[str] | None = None) -> int:
     if args.rules:
         _load_module(args.rules, "esp_rules")
     rules = take_registered()
+    from espalier.rules import frame_rule
+    rules += [frame_rule(d.qualify(r.step), r.text, r.writes) for d in designs for r in d.rules
+              if r.writes is not None and r.step is not None]
 
     world: Any = None
     spans: list[annotate.Span] = []
@@ -53,7 +61,9 @@ def main(argv: list[str] | None = None) -> int:
         harness = _load_module(args.harness, "esp_harness")
         world, spans = _record(harness, args.cases, args.seed)
         if not args.no_replay:
-            _, again = _record(harness, args.cases, args.seed)
+            again = _record_elsewhere(args)  # a second recording, in a fresh process with another hash seed
+    from espalier.rules import outside_rule
+    rules += [outside_rule(d.flow, r.text, spans) for d in designs for r in d.rules if r.writes is not None and r.step is None]
 
     receipts: dict[str, Receipt] = {}
     for d in designs:  # every layer is checked the same way, whoever designed it
@@ -63,9 +73,25 @@ def main(argv: list[str] | None = None) -> int:
         receipts[d.flow] = build_receipt(
             d, check_coverage(d, args.code, mine), conformance, check_rules(_rules_for(d, designs, rules), spans, d, world),
             args.cases, args.seed, boundaries=boundaries,
-            replay=check_replay(d, spans, again) if again is not None else None,
+            replay=check_replay(d, _from_portable(_portable(spans)), again) if again is not None else None,
             unexercised=unexercised_edges(d, conformance) if spans else [], harness_ran=bool(args.harness),
         )
+        if d is design and args.rules and Path(args.rules).is_file():
+            whole = next((n for n in receipts[d.flow].nodes if n.node_id == d.flow), None)
+            for line in _identity_lint(Path(args.rules)):
+                if whole is not None:
+                    whole.warnings.append(line)
+        from espalier.rules import unused_writes
+        for r in d.rules:
+            if r.writes is not None and r.step is not None and not r.implicit:
+                node = next((n for n in receipts[d.flow].nodes if n.node_id == d.qualify(r.step)), None)
+                mine_runs = [s for s in spans if s.node_id == d.qualify(r.step) and not s.overridden]
+                unused = unused_writes(r.writes, mine_runs)
+                if node is not None and unused:
+                    node.warnings.append(f"its %% writes line allows {', '.join(unused)}, but no run changed "
+                                         f"{'it' if len(unused) == 1 else 'them'}: narrow the line, or add a case that reaches that write")
+        gate_unchecked_writes(receipts[d.flow], boundaries.writes,
+                              skip={d.qualify(x) for x in d.directive_list("unchecked")} | set(mine))
     receipt = receipts[design.flow]
     if args.scenarios and args.scenarios.exists():  # scenarios in the compiler: they run on every check
         results = scenario_results([args.scenarios], args.steps, {d.flow: d for d in designs}, rules,
@@ -87,11 +113,66 @@ def main(argv: list[str] | None = None) -> int:
     for d in layers:  # the inner problems travel with the flow, so a build brief or hook sees them
         summary["problems"] += [f"[inner layer {d.flow}] {p}" for p in summary["layers"][d.flow]["problems"]]
         summary["warnings"] += [f"[inner layer {d.flow}] {w}" for w in summary["layers"][d.flow]["warnings"]]
+    summary["inputs"] = _input_hashes(args, designs)
+    # when it ran is not part of what it says: keep the wall clock beside the receipt, not in it, so the same
+    # inputs give a byte-identical receipt.json
+    created = summary.pop("created_at", None)
+    for layer in summary.get("layers", {}).values():
+        layer.pop("created_at", None)
+    (args.out / "receipt.meta.json").write_text(json.dumps({"created_at": created, "id": summary["inputs"]["id"]}, indent=2))
+    with (args.out / "receipt.md").open("a") as fh:
+        fh.write(f"\n\nCompiled from inputs `{summary['inputs']['id']}` ({len(summary['inputs']['files'])} files by content, "
+                 f"{args.cases} cases, seed {args.seed}); the same id means identical design, code and checks.\n")
     (args.out / "receipt.json").write_text(json.dumps(summary, indent=2, default=str))
     _write_trace(args.out / "trace.jsonl", spans)
 
     print("\n\n".join(render_markdown(receipts[d.flow]) for d in designs) if args.verbose else _one_line(receipt, args.out))
     return 0 if receipt.passed else 1
+
+
+def _identity_lint(path: Path) -> list[str]:
+    """`is` on a recorded value never holds: inputs, outputs and before/after are copies. Flag each one."""
+    import ast
+    try:
+        tree = ast.parse(path.read_text())
+    except SyntaxError:
+        return []
+    singletons = {"None", "True", "False", "NOT_APPLICABLE", "Ellipsis"}
+
+    def plain(e: ast.expr) -> bool:
+        return (isinstance(e, ast.Constant) and e.value in (None, True, False, ...)) or (
+            isinstance(e, ast.Name) and e.id in singletons)
+
+    out = []
+    for n in ast.walk(tree):
+        if isinstance(n, ast.Compare) and any(isinstance(op, (ast.Is, ast.IsNot)) for op in n.ops):
+            if not any(plain(x) for x in [n.left, *n.comparators]):
+                out.append(f"{path.name}:{n.lineno}: `{ast.unparse(n)}` compares by identity, but recorded values "
+                           "(inputs, output, before, after) are copies, so it never holds as meant. Use == instead.")
+    return out
+
+
+def _input_hashes(args: argparse.Namespace, designs: list[Design]) -> dict[str, Any]:
+    """What this receipt was compiled from, by content: the same hashes, cases and seed give the same receipt.
+    ``id`` hashes them all together, so two receipts with the same id came from identical inputs."""
+    import hashlib
+    sha = lambda b: hashlib.sha256(b).hexdigest()  # noqa: E731
+    files: dict[str, str] = {}
+    for label, path in (("design", args.design), ("rules", args.rules), ("harness", args.harness),
+                        ("steps", getattr(args, "steps", None))):
+        if path and Path(path).is_file():
+            files[f"{label}:{Path(path).name}"] = sha(Path(path).read_bytes())
+    for d in designs[1:]:
+        files[f"layer:{d.flow}"] = sha(d.source.encode())
+    code = Path(args.code)
+    for f in sorted(code.rglob("*.py") if code.is_dir() else [code]):
+        if "__pycache__" not in f.parts and f.is_file():
+            files[f"code:{f.relative_to(code if code.is_dir() else code.parent).as_posix()}"] = sha(f.read_bytes())
+    import platform
+    out = {"files": files, "cases": args.cases, "seed": args.seed,
+           "python": platform.python_version(), "espalier": sha(b"".join(f.read_bytes() for f in sorted(Path(__file__).parent.glob("*.py"))))[:12]}
+    out["id"] = sha(json.dumps(out, sort_keys=True).encode())[:16]
+    return out
 
 
 def _rules_for(design: Design, designs: list[Design], rules: list[Rule]) -> list[Rule]:
@@ -112,10 +193,59 @@ def _rules_for(design: Design, designs: list[Design], rules: list[Rule]) -> list
 def _record(harness: ModuleType, cases: int, seed: int) -> tuple[Any, list[annotate.Span]]:
     recorder = annotate.start_recording()
     try:
-        world = _call(harness.run, cases=cases, seed=seed)
+        with _hermetic(seed):
+            world = _call(harness.run, cases=cases, seed=seed)
     finally:
         annotate.stop_recording()
     return world, recorder.spans
+
+
+class _hermetic:  # noqa: N801
+    """While the harness runs, the usual sources of run-to-run difference come from the seed instead:
+    the global ``random`` generator, ``time.time()`` (starts at a fixed instant, one millisecond per call)
+    and ``uuid.uuid4()``. ``datetime.now()`` can't be replaced from outside; the boundary scan reports it."""
+
+    def __init__(self, seed: int) -> None:
+        self.seed = seed
+
+    def __enter__(self) -> "_hermetic":
+        import random
+        import time
+        import uuid
+        self._saved = (random.getstate(), time.time, uuid.uuid4)
+        random.seed(self.seed)
+        ids = random.Random(f"uuid-{self.seed}")
+        clock = iter(range(10**12))
+        time.time = lambda: 1_700_000_000.0 + next(clock) / 1000  # type: ignore[assignment]
+        uuid.uuid4 = lambda: uuid.UUID(int=ids.getrandbits(128), version=4)  # type: ignore[assignment]
+        import datetime as _dt
+        real = _dt.datetime
+
+        class Frozen(real):  # type: ignore[misc, valid-type]
+            @classmethod
+            def now(cls, tz=None):  # noqa: ANN001, ANN206
+                return real.fromtimestamp(time.time(), tz)
+
+            @classmethod
+            def utcnow(cls):  # noqa: ANN206
+                return real.fromtimestamp(time.time(), _dt.timezone.utc).replace(tzinfo=None)
+
+            @classmethod
+            def today(cls):  # noqa: ANN206
+                return real.fromtimestamp(time.time())
+
+        self._real_datetime = real
+        _dt.datetime = Frozen  # type: ignore[misc]
+        return self
+
+    def __exit__(self, *exc: Any) -> None:
+        import random
+        import time
+        import uuid
+        import datetime as _dt
+        state, time.time, uuid.uuid4 = self._saved  # type: ignore[assignment]
+        _dt.datetime = self._real_datetime  # type: ignore[misc]
+        random.setstate(state)
 
 
 def _parse_args(argv: list[str] | None) -> argparse.Namespace:
@@ -133,6 +263,11 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     check.add_argument("-v", "--verbose", action="store_true", help="print the full receipt")
     check.add_argument("--scenarios", type=Path, help="Gherkin scenarios that are part of the compiler (design/<flow>.feature)")
     check.add_argument("--steps", type=Path, help="Python file of @given/@when/@then step definitions")
+    rec = sub.add_parser("record", help=argparse.SUPPRESS)  # the replay's second recording, in its own process
+    rec.add_argument("--harness", type=Path, required=True)
+    rec.add_argument("--cases", type=int, default=100)
+    rec.add_argument("--seed", type=int, default=1)
+    rec.add_argument("--out", type=Path, required=True)
     sc = sub.add_parser("scenarios", help="run Gherkin scenarios with recording on and write the results as JSON")
     sc.add_argument("--designs", type=Path, required=True, help="the designs folder")
     sc.add_argument("--file", type=Path, action="append", default=[], help="a .feature file (repeatable)")
@@ -194,8 +329,47 @@ def _load_module(path: Path, name: str) -> ModuleType:
         raise SystemExit(f"cannot load {path}")
     module = importlib.util.module_from_spec(spec)
     sys.modules[name] = module
-    spec.loader.exec_module(module)
+    try:
+        spec.loader.exec_module(module)
+    except Exception as exc:  # noqa: BLE001 — a check file that won't load is a compile error, not a crash
+        what = {"esp_harness": "the harness", "esp_rules": "the rule definitions"}.get(name, str(path))
+        where = next((f" (line {f.lineno})" for f in reversed(__import__("traceback").extract_tb(exc.__traceback__))
+                      if Path(f.filename).resolve() == Path(path).resolve()), "")
+        print(f"DOESN'T COMPILE · {what} ({path}) could not be loaded{where}: {type(exc).__name__}: {exc}", file=sys.stderr)
+        raise SystemExit(1) from None
     return module
+
+
+def _portable(spans: list[annotate.Span]) -> list[dict[str, Any]]:
+    """What the replay compares, as plain JSON: the run structure and each step's output (or error)."""
+    from espalier.receipt import compact
+    return [{"node_id": s.node_id, "span_id": s.span_id, "parent_id": s.parent_id, "start_seq": s.start_seq,
+             "end_seq": s.end_seq, "branch": s.branch, "error": s.error,
+             "output": json.loads(json.dumps(compact(s.output, full=True), default=str))} for s in spans]
+
+
+def _from_portable(rows: list[dict[str, Any]]) -> list[annotate.Span]:
+    return [annotate.Span(node_id=r["node_id"], span_id=r["span_id"], parent_id=r["parent_id"], start_seq=r["start_seq"],
+                          end_seq=r["end_seq"], output=r["output"], error=r["error"], branch=r["branch"]) for r in rows]
+
+
+def _record_elsewhere(args: argparse.Namespace) -> list[annotate.Span] | None:
+    """Record again in a separate Python process with a different hash seed, so state left behind in this
+    process (caches, module globals, set and dict order) can't make the two recordings agree by accident."""
+    import os
+    import subprocess
+    import tempfile
+    with tempfile.TemporaryDirectory(prefix="esp-replay-") as tmp:
+        out = Path(tmp) / "spans.json"
+        env = {**os.environ, "PYTHONHASHSEED": str((args.seed * 7919 + 1) % 4294967295)}
+        done = subprocess.run([sys.executable, "-m", "espalier.cli", "record", "--harness", str(args.harness),
+                               "--cases", str(args.cases), "--seed", str(args.seed), "--out", str(out)],
+                              capture_output=True, text=True, env=env, cwd=os.getcwd(), timeout=600)
+        if done.returncode != 0 or not out.exists():
+            print(f"Espalier: the replay could not run in a separate process: "
+                  f"{(done.stderr.strip().splitlines() or ['?'])[-1]}", file=sys.stderr)
+            return None
+        return _from_portable(json.loads(out.read_text()))
 
 
 def _call(fn: Any, **kwargs: Any) -> Any:

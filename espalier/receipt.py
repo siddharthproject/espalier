@@ -18,7 +18,7 @@ from typing import Any
 from espalier.annotate import Span
 from espalier.boundaries import Boundaries
 from espalier.checks import Conformance, Coverage, Replay, RuleResult
-from espalier.design import Design
+from espalier.design import Design, edge_label_set
 
 # Verdicts, strongest evidence first.
 FAILED = "failed"
@@ -108,6 +108,9 @@ class Receipt:
         unchecked = sum(n.verdict == UNCHECKED for n in steps)
         warn = sum(bool(n.warnings) for n in self.nodes)
         text = f"COMPILES · {tested} of {len(steps)} steps verified by rules"
+        only = sum(n.verdict == TESTED and frame_only(n) for n in steps)
+        if only:
+            text += f" ({only} only by what they may change)"
         if unchecked:
             text += f", {unchecked} ran with no rule"
         inner = self.inner_steps()
@@ -266,7 +269,7 @@ def _node(design: Design, node_id: str, undeclared: bool, coverage: Coverage, co
         )
     unreported = conformance.unreported_decisions.get(node_id, 0)
     if unreported:
-        labels = sorted(l for (a, _), l in design.edge_labels.items() if design.qualify(a) == node_id)
+        labels = sorted({x for (a, _), l in design.edge_labels.items() if design.qualify(a) == node_id for x in edge_label_set(l)})
         report.problems.append(
             f"is a decision but never says which arrow it took ({unreported} runs), so routing is unchecked. "
             f"Call choose(...) with one of: {', '.join(repr(l) for l in labels)}."
@@ -422,7 +425,7 @@ def coverage_lines(receipt: Receipt) -> list[str]:
     if receipt.replay is not None:
         r = receipt.replay
         verdict = "same results" if r.passed else "DIFFERENT results"
-        out.append(f"- **Replay**: {r.runs_compared} of {r.runs_compared + r.not_compared} runs re-run with seed "
+        out.append(f"- **Replay**: {r.runs_compared} of {r.runs_compared + r.not_compared} runs re-run in a separate process with seed "
                    f"{receipt.seed}: {verdict}." + (f" Outputs not compared for steps marked nondeterministic: "
                    f"{', '.join(receipt.design.label(n) for n in r.skipped_nodes)}." if r.skipped_nodes else ""))
         out += [f"  - {d}" for d in r.differences]
@@ -444,6 +447,38 @@ def _evidence(n: NodeReport) -> str:
     if not n.rules:
         return "no rules: order only" if n.runs else "—"
     return "<br>".join(f"{'✗' if r.failed else '✓'} {r.rule.description} ({_rule_stats(r)})" for r in n.rules)
+
+
+def frame_only(n: NodeReport) -> bool:
+    """Verified only by its `%% writes` line: what it may change, not the values it writes."""
+    from espalier.design import FRAME_PREFIX
+    return bool(n.rules) and all(r.rule.description.startswith(FRAME_PREFIX) for r in n.rules)
+
+
+def gate_unchecked_writes(receipt: Receipt, writes: dict[str, list[str]], skip: set[str]) -> None:
+    """A box that changes state (through a parameter, self, or module state) must have a rule saying what
+    must hold after it. Otherwise "it compiles" would pass a box whose effects nobody checks.
+    ``skip``: boxes with an inner layer (their rules live there) and boxes the design marks unchecked."""
+    for n in receipt.nodes:
+        if n.node_id in skip or n.node_id == receipt.design.flow:
+            continue
+        changed = writes.get(n.node_id)
+        if not changed:
+            continue
+        if n.verdict == TESTED and frame_only(n):
+            n.problems.append(
+                f"changes {', '.join(sorted({w.split('  ', 1)[-1] for w in changed}))} and only its %% writes line checks "
+                "it: that says where it may write, not what. Add a rule saying what values it must write, and when.")
+            n.verdict = FAILED
+            continue
+        if n.verdict != UNCHECKED:
+            continue
+        what = ", ".join(sorted({w.split("  ", 1)[-1] for w in changed}))
+        local = receipt.design.local(n.node_id)
+        n.problems.append(
+            f"changes {what} but no rule says what must hold after it. Add a rule to this box (what it must write, "
+            f"and when), or accept it unchecked on purpose with `%% unchecked: {local}` in the design.")
+        n.verdict = FAILED
 
 
 def apply_scenarios(receipts: dict[str, Receipt], results: list[dict[str, Any]]) -> None:

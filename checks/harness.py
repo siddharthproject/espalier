@@ -121,20 +121,26 @@ GUARD_TOOLS = ["Read", "Glob", "Grep", "Write", "Edit", "MultiEdit", "NotebookEd
 GUARD_PATHS = ["design/orders.mmd", "design/orders/save.mmd", "design/orders/save/write.mmd", "src/app.py",
                "checks/rules.py", ".espalier/build/state.json", "../elsewhere/x.py", "/etc/hosts",
                "designs/sneaky.mmd", "./design/../src/app.py", "CLAUDE.md", "{abs}/design/orders.mmd",
-               "{abs}/src/app.py"]
+               "{abs}/src/app.py", "checks/harness.py", "checks/helpers.py", "src/checks/rules.py"]
 
 
 def _guard_calls(world, rng, count):
     roots = {}
-    for kind, status in (("plan", "waiting_for_agent"), ("build", "running"), ("idle", "passed")):
+    for kind, status in (("plan", "waiting_for_agent"), ("build", "running"), ("verify", "running"),
+                         ("isolated", "running"), ("idle", "passed"), ("research", "passed")):
         root = world.base / f"project-{kind}"
-        state = root / ".espalier" / ("plan" if kind == "plan" else "build")
+        state = root / ".espalier" / {"plan": "plan", "verify": "verify"}.get(kind, "build")
         state.mkdir(parents=True)
         (state / "state.json").write_text(json.dumps({"status": status}))
+        if kind == "research":
+            (root / "espalier.json").write_text(json.dumps({"code": "src", "designs": "design", "research_mode": True}))
+        if kind in ("verify", "isolated"):
+            (root / "espalier.json").write_text(json.dumps({"code": "src", "rules": "checks/rules.py",
+                                                            "harness": "checks/harness.py", "isolate_checks": True}))
         roots[kind] = root
     for n in range(count):
         tool = GUARD_TOOLS[n % len(GUARD_TOOLS)] if n < len(GUARD_TOOLS) * 3 else rng.choice(GUARD_TOOLS)
-        stage = rng.choice(["plan", "build", "idle", "auto"])
+        stage = rng.choice(["plan", "build", "verify", "idle", "auto", "auto"])
         root = roots[rng.choice(list(roots))] if stage == "auto" else roots["idle"]
         path = rng.choice(GUARD_PATHS).replace("{abs}", str(root))
         tool_input = {}
@@ -144,9 +150,20 @@ def _guard_calls(world, rng, count):
             tool_input = {"notebook_path": path}
         elif tool == "Bash":
             tool_input = {"command": rng.choice(["pytest -q", f"echo hi > {path}"])}
-        elif tool in ("Read", "Glob", "Grep"):
-            tool_input = {"file_path": path, "pattern": "*"}
+        elif tool == "Read":
+            tool_input = {"file_path": path}
+        elif tool in ("Glob", "Grep"):
+            tool_input = {"pattern": "*", **({"path": rng.choice(["src", "checks", "design", "."])} if n % 3 else {})}
         guard({"tool_name": tool, "tool_input": tool_input, "session_id": "s"}, stage=stage, root=str(root))
+    # isolation: every stage that has a project with checks, against every kind of path, at least once
+    for kind in ("verify", "isolated", "research"):
+        for tool in ("Write", "Edit", "Read", "Grep", "Bash"):
+            for path in ("checks/rules.py", "checks/helpers.py", "src/app.py", "design/orders/save.mmd", "notes/findings.md",
+                         "design/orders.mmd", "README.md"):
+                tool_input = ({"file_path": path, "content": "x"} if tool in ("Write", "Edit") else
+                              {"file_path": path} if tool == "Read" else {"pattern": "*", "path": path.split("/")[0]}
+                              if tool == "Grep" else {"command": f"cat {path}"})
+                guard({"tool_name": tool, "tool_input": tool_input, "session_id": "s"}, stage="auto", root=str(roots[kind]))
 
 
 def _mcp_messages(world, rng, count):

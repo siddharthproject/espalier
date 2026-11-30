@@ -1,12 +1,15 @@
 %% flow: guard
-%% rule: reads and searches are always allowed
-%% rule: with no plan or build running, nothing is denied
+%% rule: reads and searches are always allowed, except reading the code while verifying
+%% rule: with no plan, build or verification running and research mode off, nothing is denied
+%% rule: in research mode with nothing running, writes to the code, the designs or the checks are denied, and everything else is allowed
 %% rule: while planning, writes outside the design folder are denied, and so are shell commands
 %% rule: while building, edits to your own layer (the top-level designs) are denied
-%% rule: writes outside the project, or to Espalier's own state, are denied while a plan or build runs
+%% rule: while building with isolation on, the checks cannot be changed
+%% rule: while verifying, only the checks can be written, the code cannot be read, and shell commands are denied
+%% rule: writes outside the project, or to Espalier's own state, are denied while a plan, build or verification runs
 %% rule deny: a denial says why, in words the agent can act on
 flowchart LR
-    read_event[Read the tool call] --> target[Find the file it would write]
+    read_event[Read the tool call] --> target[Find the file it would write or read]
     target --> allowed{Allowed?}
     allowed -->|yes| allow[Allow]
     allowed -->|no| deny[Deny with the reason]

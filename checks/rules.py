@@ -164,8 +164,11 @@ def _stage(ctx):
         return stage
     root = Path(ctx.inputs["root"])
     plan, build = root / ".espalier/plan/state.json", root / ".espalier/build/state.json"
+    verify = root / ".espalier/verify/state.json"
     if plan.exists() and json.loads(plan.read_text())["status"] in ("running", "waiting_for_agent"):
         return "plan"
+    if verify.exists() and json.loads(verify.read_text())["status"] in ("running", "waiting_for_agent"):
+        return "verify"
     if build.exists() and json.loads(build.read_text())["status"] in ("running", "waiting_for_agent", "failed"):
         return "build"
     return "idle"
@@ -184,16 +187,101 @@ def _written(ctx):
     return (rel, not rel.startswith(".."))
 
 
-@rule("guard", "reads and searches are always allowed")
+def _config(ctx):
+    root = Path(ctx.inputs["root"])
+    for name in ("espalier.json", "semantic-os.json"):
+        if (root / name).is_file():
+            return json.loads((root / name).read_text())
+    return {}
+
+
+def _read_path(ctx):
+    """(relative path or None, inside?) for the file or folder a read or search names."""
+    tool_input = ctx.inputs["payload"]["tool_input"]
+    raw = tool_input.get("file_path") if ctx.inputs["payload"]["tool_name"] == "Read" else tool_input.get("path")
+    if not raw:
+        return None, True
+    root = os.path.realpath(ctx.inputs["root"])
+    rel = os.path.relpath(os.path.realpath(raw if os.path.isabs(raw) else os.path.join(root, raw)), root)
+    return rel, not rel.startswith("..")
+
+
+def _reads_code(ctx):
+    tool = ctx.inputs["payload"]["tool_name"]
+    rel, inside = _read_path(ctx)
+    code = str(_config(ctx).get("code", "src")).strip("/")
+    if rel is None:
+        return tool in ("Grep", "Glob")
+    return not inside or rel == "." or rel == code or rel.startswith(code + os.sep)
+
+
+def _check_files(ctx):
+    cfg = _config(ctx)
+    return [str(cfg.get(k, d)).strip("/") for k, d in (("rules", "checks/rules.py"), ("harness", "checks/harness.py"),
+                                                      ("steps", "checks/steps.py"))]
+
+
+def _is_check(rel, ctx):
+    files = _check_files(ctx)
+    folders = {os.path.dirname(f) for f in files} - {""}
+    return rel in files or any(rel.startswith(f + os.sep) for f in folders)
+
+
+@rule("guard", "reads and searches are always allowed, except reading the code while verifying")
 def reads_allowed(ctx):
     if ctx.inputs["payload"]["tool_name"] not in READS:
         return NOT_APPLICABLE
+    if _stage(ctx) == "verify" and _reads_code(ctx):
+        return None if not ctx.output.allow else f"the verifier was allowed to read the code: {_read_path(ctx)[0] or 'a search of everything'}"
     return None if ctx.output.allow else f"a {ctx.inputs['payload']['tool_name']} was denied: {ctx.output.reason}"
 
 
-@rule("guard", "with no plan or build running, nothing is denied")
+@rule("guard", "in research mode with nothing running, writes to the code, the designs or the checks are denied, and everything else is allowed")
+def research_fence(ctx):
+    if _stage(ctx) != "idle" or not _config(ctx).get("research_mode"):
+        return NOT_APPLICABLE
+    tool = ctx.inputs["payload"]["tool_name"]
+    rel, inside = _written(ctx)
+    if tool in READS or tool == "Bash" or rel is None or not inside:
+        return None if ctx.output.allow else f"research mode denied {tool} on {rel}: {ctx.output.reason}"
+    cfg = _config(ctx)
+    code, designs = str(cfg.get("code", "src")).strip("/"), str(cfg.get("designs", "design")).strip("/")
+    fenced = rel == code or rel.startswith(code + os.sep) or rel.startswith(designs + os.sep) or _is_check(rel, ctx)
+    if fenced:
+        return None if not ctx.output.allow else f"research mode allowed a write to {rel}"
+    return None if ctx.output.allow else f"research mode denied a note: {rel}: {ctx.output.reason}"
+
+
+@rule("guard", "while building with isolation on, the checks cannot be changed")
+def build_isolation(ctx):
+    if _stage(ctx) != "build" or not _config(ctx).get("isolate_checks"):
+        return NOT_APPLICABLE
+    rel, inside = _written(ctx)
+    if rel is None or not inside or not _is_check(rel, ctx):
+        return NOT_APPLICABLE
+    return None if not ctx.output.allow else f"the builder was allowed to change a check: {rel}"
+
+
+@rule("guard", "while verifying, only the checks can be written, the code cannot be read, and shell commands are denied")
+def verify_fence(ctx):
+    if _stage(ctx) != "verify":
+        return NOT_APPLICABLE
+    tool = ctx.inputs["payload"]["tool_name"]
+    rel, inside = _written(ctx)
+    if tool == "Bash":
+        return None if not ctx.output.allow else "the verifier was allowed a shell command"
+    if tool in READS:
+        return NOT_APPLICABLE if not _reads_code(ctx) else (None if not ctx.output.allow else "the verifier read the code")
+    if rel is None:
+        return NOT_APPLICABLE
+    if inside and _is_check(rel, ctx):
+        return None if ctx.output.allow else f"the verifier could not write a check: {rel}: {ctx.output.reason}"
+    return None if not ctx.output.allow else f"the verifier was allowed to write {rel}"
+
+
+@rule("guard", "with no plan, build or verification running and research mode off, nothing is denied")
 def idle_allows(ctx):
-    if _stage(ctx) != "idle":
+    if _stage(ctx) != "idle" or _config(ctx).get("research_mode"):
         return NOT_APPLICABLE
     return None if ctx.output.allow else f"denied with nothing running: {ctx.output.reason}"
 
@@ -220,7 +308,7 @@ def build_fence(ctx):
     return None if not ctx.output.allow else f"building allowed an edit to your own layer: {rel}"
 
 
-@rule("guard", "writes outside the project, or to Espalier's own state, are denied while a plan or build runs")
+@rule("guard", "writes outside the project, or to Espalier's own state, are denied while a plan, build or verification runs")
 def outside_denied(ctx):
     if _stage(ctx) == "idle":
         return NOT_APPLICABLE

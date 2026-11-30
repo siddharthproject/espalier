@@ -22,6 +22,7 @@ Lower layers (how each box works; mostly filled in by the agent, always compiled
 
     esp plan [--ask | --auto] [--handoff]        the agent fills in inner layers and decisions, no code
     esp setup [claude|codex]                      give your own agent the contract, the guard and the Espalier tools
+    esp mutate [--flow F]                         plant small bugs in each box and show what the compile misses
     esp test [NAME] | --list | new "what to test" run tests on demand, or write one from a description
     esp test keep|promote|delete|resolve NAME    keep a run-once test, move one into the compiler, …
     esp plan --compile                           after a hand-off: compile the plan
@@ -133,7 +134,7 @@ def _run(args: argparse.Namespace) -> int:
         print(f"Draft of '{flow}' reset to the built version.")
         return 0
     if args.command in ("compile", "check"):
-        result = project.check(flow)
+        result = project.check(flow, mutate=True if getattr(args, "mutate", False) else None)
         print(result.get("summary") or result.get("error"))
         for problem in result.get("problems", []):
             print(f"  - {problem}")
@@ -185,6 +186,37 @@ def _run(args: argparse.Namespace) -> int:
             _print_explain(project)
             _print_questions(project)
         return 0 if state["status"] == "ready" else 1
+    if args.command == "interface":
+        print(project.interface_text(), end="")
+        return 0
+    if args.command == "verify":
+        if args.done:
+            state = project.finish_verify()
+        else:
+            state = project.start_verify(agent="handoff" if args.handoff else args.agent, wait=True)
+            if state["status"] == "waiting_for_agent":
+                print(state["message"])
+                return 0
+        print(state.get("message", state["status"]))
+        for gap in state.get("gaps", []):
+            print(f"  - {gap}")
+        return 0 if state["status"] == "ready" else 1
+    if args.command == "mutate" and getattr(args, "accept", None):
+        n = project.accept_mutants(flow, args.accept)
+        print(f"{n} planted bug(s) accepted as known gaps for {flow}. The mutation gate now fails only on new ones.")
+        return 0
+    if args.command == "mutate":
+        print(f"Compiling {flow} once as it is, then once per planted bug…", flush=True)
+        data = project.mutate(flow, per_box=args.per_box, limit=args.limit)
+        if not data["baseline_ok"]:
+            print(data["note"])
+            return 1
+        print(f"{data['killed']} of {data['total']} planted bugs were caught by the compile.")
+        for m in data["mutants"]:
+            if m["outcome"] == "survived":
+                print(f"  ✗ got through · {data['labels'].get(m['box'], m['box'])}: {m['change']} ({m['file']}:{m['line']})")
+        print(f"Report: {project.state / 'receipts' / flow / 'mutation.md'}")
+        return 0 if data["killed"] == data["total"] else 1
     if args.command == "test":
         return _test_command(project, args)
     if args.command == "setup":
@@ -325,7 +357,8 @@ def _parser() -> argparse.ArgumentParser:
     sub.add_parser("scaffold", help="write failing stubs for design rules with no definition, and a harness skeleton")
     with_flow("undo", "undo the last design edit")
     with_flow("discard", "drop the draft and go back to the built design")
-    with_flow("compile", "compile the code against the draft design now (writes a receipt)")
+    p = with_flow("compile", "compile the code against the draft design now (writes a receipt)")
+    p.add_argument("--mutate", action="store_true", help="also plant bugs in every box; fail unless the compile catches them all")
     with_flow("check", argparse.SUPPRESS)  # the name before it was called compiling
     p = sub.add_parser("build", help="build the draft (Claude Code by default)")
     p.add_argument("--handoff", action="store_true", help="write a brief for your own coding agent instead")
@@ -336,6 +369,11 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("-m", "--message", help="why you approve it (kept in the commit and the version)")
     p.add_argument("--unattended", action="store_true", help="approve without a person at a terminal (recorded as such)")
     p.add_argument("--include-other", action="store_true", help="also commit changed files outside the code, rules, tests and design")
+    p = sub.add_parser("verify", help="a separate agent writes the checks from the design, without seeing the code")
+    p.add_argument("--handoff", action="store_true", help="write a brief for a separate agent of your own instead")
+    p.add_argument("--agent", choices=["claude", "codex", "handoff"], help="which agent verifies")
+    p.add_argument("--done", action="store_true", help="after a hand-off: check the checks are complete")
+    sub.add_parser("interface", help="print the code's interface: signatures, markers, docstrings, no bodies")
     p = sub.add_parser("plan", help="the agent fills in how each box works (inner layers, decisions), without code")
     p.add_argument("--ask", action="store_true", help="ask me about every decision")
     p.add_argument("--auto", action="store_true", help="decide everything, mark guesses about behavior as assumed")
@@ -345,6 +383,10 @@ def _parser() -> argparse.ArgumentParser:
     with_flow("explain", "show your design and what is inside each box, by who decided it")
     p = sub.add_parser("setup", help="give an agent you run yourself the contract, the guard and the Espalier tools")
     p.add_argument("agent", nargs="?", default="claude", choices=["claude", "codex"])
+    p = with_flow("mutate", "plant small bugs in each box's code and show the ones the compile does not notice")
+    p.add_argument("--per-box", type=int, default=6, help="at most this many planted bugs per box")
+    p.add_argument("--limit", type=int, default=60, help="at most this many in all")
+    p.add_argument("--accept", metavar="REASON", help="accept today's surviving planted bugs as known gaps, with a reason")
     p = sub.add_parser("test", help="tests: run on demand, write from a description, keep, move into the compiler")
     p.add_argument("words", nargs="*", help="[new|add|keep|promote|delete|resolve|steps] and a test name, a description or a file")
     p.add_argument("--list", action="store_true", help="list tests, where they live and how they last ran")

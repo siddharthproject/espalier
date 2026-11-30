@@ -17,12 +17,13 @@ from pathlib import Path
 from espalier import choose, node
 
 AGENTS = ("claude", "codex", "handoff")
-STAGES = ("plan", "build")
+STAGES = ("plan", "build", "verify")
 CONTRACT_FILES = ("CLAUDE.md", "AGENTS.md")
 BEGIN = "<!-- espalier:begin (written by Espalier; edit outside this block) -->"
 END = "<!-- espalier:end -->"
 GUARDED_TOOLS = "Write|Edit|MultiEdit|NotebookEdit|Bash"
-CLAUDE_TOOLS = {"plan": "Read,Write,Edit,Glob,Grep", "build": "Read,Edit,Write,Glob,Grep"}
+CLAUDE_TOOLS = {"plan": "Read,Write,Edit,Glob,Grep", "build": "Read,Edit,Write,Glob,Grep", "verify": "Read,Edit,Write,Glob,Grep"}
+READ_GUARDED = "|Read|Grep|Glob"  # while verifying, reads are fenced too: the verifier must not read the code
 DEFAULT_BASE = {
     "claude": ["claude", "-p", "--permission-mode", "acceptEdits", "--output-format", "text"],
     "codex": ["codex", "exec", "--full-auto", "--skip-git-repo-check"],
@@ -141,7 +142,8 @@ def fence_claude(root: str, stage: str, designs: str, python: str) -> Fences:
     guard = f"{esp} guard --stage {stage} {where} --designs {shlex.quote(designs)}"
     stop = f"{esp} stop-compile --stage {stage} {where}"
     settings = {"hooks": {
-        "PreToolUse": [{"matcher": GUARDED_TOOLS, "hooks": [{"type": "command", "command": guard}]}],
+        "PreToolUse": [{"matcher": GUARDED_TOOLS + (READ_GUARDED if stage == "verify" else ""),
+                        "hooks": [{"type": "command", "command": guard}]}],
         "Stop": [{"hooks": [{"type": "command", "command": stop}]}],
     }}
     mcp = {"mcpServers": {"espalier": {"command": python, "args": ["-m", "espalier", "mcp", "--root", root]}}}

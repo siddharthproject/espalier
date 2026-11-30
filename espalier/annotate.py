@@ -9,7 +9,7 @@ import itertools
 import time
 from collections.abc import Callable
 from dataclasses import dataclass, field
-from typing import Any, TypeVar
+from typing import Any, Callable, TypeVar
 
 F = TypeVar("F", bound=Callable[..., Any])
 
@@ -29,6 +29,8 @@ class Span:
     duration_s: float = 0.0
     branch: str | None = None  # for a decision: the label of the arrow it chose
     overridden: bool = False  # a test replaced this step's behavior (see override); its own rules skip it
+    before: Any = None  # the watched state (see watch) when the step started, if the harness watches any
+    after: Any = None  # ... and when it finished
 
 
 class Recorder:
@@ -47,14 +49,36 @@ class Recorder:
 
 
 _recorder: Recorder | None = None
+_watch: Callable[[], Any] | None = None
 _current: contextvars.ContextVar[Span | None] = contextvars.ContextVar("esp_span", default=None)
 
 
 def start_recording() -> Recorder:
     """Begin recording spans; returns the recorder that will hold them."""
-    global _recorder
+    global _recorder, _watch
     _recorder = Recorder()
+    _watch = None
     return _recorder
+
+
+def watch(state: Callable[[], Any]) -> None:
+    """Tell the compiler what state the steps change: ``watch(lambda: world)``.
+
+    Every step then records that state as it was when the step started and when it finished, so rules can
+    say what a step changed (``ctx.before``, ``ctx.after``, ``ctx.changes()``) and the design can declare
+    what each box may write (``%% writes box: ledger, orders.*.refunded_cents``). Call it in the harness.
+    """
+    global _watch
+    _watch = state
+
+
+def _watched() -> Any:
+    if _watch is None:
+        return None
+    try:
+        return _snapshot(_watch())
+    except Exception as exc:  # noqa: BLE001
+        return {"<watch failed>": repr(exc)}
 
 
 def stop_recording() -> Recorder | None:
@@ -155,6 +179,7 @@ class node:  # noqa: N801 — lowercase so it reads as an annotation: @node("flo
             start_seq=_recorder.next_seq(),
             inputs=_snapshot(inputs),
             overridden=overridden,
+            before=_watched(),
         )
         _recorder.spans.append(self._span)
         self._token = _current.set(self._span)
@@ -167,6 +192,7 @@ class node:  # noqa: N801 — lowercase so it reads as an annotation: @node("flo
         span.duration_s = time.monotonic() - self._t0
         span.end_seq = _recorder.next_seq() if _recorder else None
         span.output = _snapshot(output)  # as it was when the step finished, not after later steps change it
+        span.after = _watched()
         span.error = repr(error) if error else None
         if self._token is not None:
             _current.reset(self._token)

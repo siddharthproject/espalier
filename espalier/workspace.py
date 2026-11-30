@@ -65,6 +65,7 @@ DEFAULTS: dict[str, Any] = {
     "agent_model": "",
     "agent_args": {},  # per agent, a base command replacing the default, e.g. {"codex": ["codex", "exec", "--full-auto"]}
     "max_rounds": 3,
+    "mutation_gate": None,  # e.g. 1.0: compiling also plants bugs; it fails if fewer than this share are caught
 }
 
 
@@ -118,7 +119,7 @@ class Project:
         old_state = self.root / OLD_STATE_DIR
         if old_state.is_dir() and not self.state.exists():
             old_state.rename(self.state)  # Espalier's own state (gitignored): safe to move to the new name
-        for sub in ("versions", "receipts", "history", "build", "plan"):
+        for sub in ("versions", "receipts", "history", "build", "plan", "verify"):
             (self.state / sub).mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
 
@@ -303,6 +304,8 @@ class Project:
         for flow in self.designs():
             design = self.draft(flow)
             for r in design.rules:
+                if r.writes is not None:
+                    continue  # a `%% writes` line: the compiler checks it itself, nobody writes a definition
                 node_id = design.qualify(r.step) if r.step else flow
                 if (node_id, " ".join(r.text.lower().split())) in have:
                     continue
@@ -324,12 +327,133 @@ class Project:
             entries = ", ".join(self.flows())
             harness.write_text(_HARNESS_STUB.format(flows=entries))
             written.append(f"harness skeleton: {self.config['harness']}")
+        written += self._code_stubs()
+        return written
+
+    def _code_stubs(self) -> list[str]:
+        """Write the @node skeleton for every box that has no code yet: the marker, a function, its rules and
+        arrows as a docstring, and a body that raises until someone writes it. Deterministic: it comes from
+        the design alone, so the agent only fills in bodies and never invents or misplaces a marker."""
+        code_root = self.root / self.config["code"]
+        present = set()
+        for file in code_root.rglob("*.py") if code_root.exists() else []:
+            present |= set(re.findall(r"""node\(\s*["']([^"']+)["']""", file.read_text()))
+        written: list[str] = []
+        has_code = code_root.exists() and any(
+            re.search(r"^\s*(def|class) ", f.read_text(), re.M) for f in code_root.rglob("*.py") if "__pycache__" not in f.parts)
+        if has_code and not present:
+            # existing code with no markers yet (an import): stubs would be dead code next to the real thing.
+            # Put them aside, as a list of the markers to place on the functions that already do the work.
+            code_root = self.state / "scaffold"
+            written.append(f"the code has no @node markers yet, so the stubs went to {code_root.relative_to(self.root)}/ "
+                           "instead of into your code: put each marker on the function that already does that step")
+        for flow in self.flows():
+            designs = [self.draft(flow), *[self.draft(n) for n in self.layers(flow)]]
+            blocks = []
+            for d in designs:
+                prefix = d.flow[len(flow) + 1:].replace(".", "_") + "_" if d.is_layer else ""
+                if d.flow not in present and not d.is_layer:
+                    order = "\n    ".join(f"{d.labels[a]} -> {d.labels[b]}" + (f" [{d.edge_labels[(a, b)]}]" if (a, b) in d.edge_labels else "")
+                                         for a, b in d.edge_order)
+                    blocks.append(f'@node("{d.flow}")\ndef {slug(d.flow)}(*args, **kwargs):\n'
+                                  f'    """Entry point of {d.flow}. Call the steps in the order of the arrows:\n    {order}\n    """\n'
+                                  f'    raise NotImplementedError("{d.flow}")\n')
+                for n, label in d.labels.items():
+                    node_id = d.qualify(n)
+                    if node_id in present:
+                        continue
+                    rules = d.rules_for(node_id)
+                    outs = [(b, d.edge_labels.get((a, b))) for a, b in d.edge_order if a == n]
+                    decision = d.shapes.get(n) == "{" or any(lbl for _, lbl in outs)
+                    doc = [label + ("" if label.endswith(("?", ".")) else ".")]
+                    doc += [f"Rule: {r}" for r in rules]
+                    if decision:
+                        doc.append("A decision: call choose(...) with the arrow it takes: "
+                                   + ", ".join(f'"{lbl}" -> {d.labels[b]}' for b, lbl in outs if lbl))
+                    body = "\n    ".join(doc)
+                    blocks.append(f'@node("{node_id}")\ndef {prefix}{n}(*args, **kwargs):\n    """{body}\n    """\n'
+                                  f'    raise NotImplementedError("{label}")\n')
+                    written.append(f"code stub: {node_id}")
+            if not blocks:
+                continue
+            target = code_root / f"{slug(flow)}.py"
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if target.exists():
+                text = target.read_text().rstrip("\n") + "\n\n\n# --- boxes added by esp scaffold (fill in each body) ---\n\n"
+            else:
+                text = (f'"""{flow}: generated from {self.design_path(flow).relative_to(self.root)} by esp scaffold.\n'
+                        f'Fill in each body. Keep the @node markers and the choose(...) calls."""\n'
+                        f"from espalier import choose, node\n\n\n")
+                (code_root / "__init__.py").touch()
+            target.write_text(text + "\n\n".join(blocks))
         return written
 
     # --- checking -------------------------------------------------------------------
 
-    def check(self, flow: str, cases: int | None = None) -> dict[str, Any]:
-        """Compile one flow: run the code against its design. Returns the receipt summary (also saved to disk)."""
+    def check(self, flow: str, cases: int | None = None, mutate: bool | None = None) -> dict[str, Any]:
+        """Compile one flow: run the code against its design. Returns the receipt summary (also saved to disk).
+
+        With a mutation gate (``"mutation_gate": 1.0`` in espalier.json, or ``mutate=True``), a compile that passes
+        then plants small bugs in every box and fails unless the compile catches at least that share of them.
+        """
+        summary = self._check(flow, cases)
+        gate = self.config.get("mutation_gate")
+        if mutate is True and gate is None:
+            gate = 1.0
+        if mutate is False or gate is None or not summary.get("passed"):
+            return summary
+        data = self.mutate(flow, per_box=10_000, limit=10_000)  # a gate covers every site in every box
+        if not data["total"]:
+            return summary
+        from espalier.mutate import hint
+        accepted = self._mutation_baseline(flow)
+        known = [m for m in data["mutants"] if m["outcome"] == "survived" and _mutant_key(m) in accepted]
+        for m in known:
+            m["outcome"] = "accepted"
+        share = (data["killed"] + len(known)) / data["total"]
+        summary["mutation"] = {"caught": data["killed"], "total": data["total"], "gate": gate}
+        line = (f"mutation gate: {data['killed']} of {data['total']} planted bugs caught"
+                + (f", {len(known)} accepted as known gaps" if known else "") + f" (needs {round(100 * gate)}%)")
+        summary.setdefault("warnings", []).extend(
+            f"{data['labels'].get(m['box'], m['box'])}: known gap, accepted: {m['change']} ({accepted[_mutant_key(m)]})"
+            for m in known)
+        if share + 1e-9 < gate:
+            summary["passed"] = False
+            summary["summary"] = f"DOESN'T COMPILE · {line}"
+            blind = bool(self.config.get("isolate_checks"))  # the verifier must not learn the code from the hint
+            summary["problems"] = summary.get("problems", []) + [
+                f"{data['labels'].get(m['box'], m['box'])}: a planted bug got through"
+                + ("" if blind else f": {m['change']} ({m['file']}:{m['line']})") + f". {hint(m['kind'])}"
+                for m in data["mutants"] if m["outcome"] == "survived"]
+        else:
+            at_box = data.get("killed_at_box", 0)
+            summary["summary"] = (f"{summary.get('summary', 'COMPILES')} · {line}, "
+                                  f"{at_box} by a rule on the box itself")
+        out = self.state / "receipts" / flow
+        (out / "receipt.json").write_text(json.dumps(summary, indent=2, default=str))
+        with (out / "receipt.md").open("a") as fh:
+            fh.write(f"\n\n**{line}**" + ("" if summary["passed"] else " — see mutation.md for what got through") + "\n")
+        return summary
+
+    def _mutation_baseline(self, flow: str) -> dict[str, str]:
+        path = self.state / "receipts" / flow / "mutation-accepted.json"
+        return json.loads(path.read_text()) if path.exists() else {}
+
+    def accept_mutants(self, flow: str, reason: str) -> int:
+        """Accept today's surviving planted bugs as known gaps (an imported flow, or bugs that change nothing
+        observable), with a reason. The gate then fails only on new ones. Returns how many were accepted."""
+        if not reason.strip():
+            raise WorkspaceError("say why these planted bugs are acceptable (--reason)")
+        data = json.loads((self.state / "receipts" / flow / "mutation.json").read_text()) \
+            if (self.state / "receipts" / flow / "mutation.json").exists() else self.mutate(flow, per_box=10_000, limit=10_000)
+        accepted = self._mutation_baseline(flow)
+        for m in data["mutants"]:
+            if m["outcome"] == "survived":
+                accepted[_mutant_key(m)] = f"{reason.strip()} · {_now()[:10]}"
+        (self.state / "receipts" / flow / "mutation-accepted.json").write_text(json.dumps(accepted, indent=2, sort_keys=True))
+        return len(accepted)
+
+    def _check(self, flow: str, cases: int | None = None) -> dict[str, Any]:
         out = self.state / "receipts" / flow
         python = self.config.get("python") or sys.executable
         args = [
@@ -353,6 +477,32 @@ class Project:
             error = (done.stderr or done.stdout).strip().splitlines()
             return {"flow": flow, "passed": False, "error": "\n".join(error[-15:]) or "the compiler did not run", "nodes": [], "problems": []}
         return json.loads(summary_path.read_text())
+
+    def mutate(self, flow: str, per_box: int = 6, limit: int = 60) -> dict[str, Any]:
+        """Plant small bugs in each box's code and report the ones the compile did not notice
+        (see espalier/mutate.py). The project must compile as it is first."""
+        from espalier.mutate import render_markdown, run_mutation
+        extra: list[str] = []
+        for key in ("rules", "harness", "steps"):
+            if (self.root / self.config[key]).exists():
+                extra += [f"--{key}", str(self.root / self.config[key])]
+        compiler_tests = self.design_path(flow).with_suffix(".feature")
+        if compiler_tests.exists():
+            extra += ["--scenarios", str(compiler_tests)]
+        designs = {n: self.draft(n) for n in [flow, *self.layers(flow)]}
+        boxes = {d.qualify(n) for d in designs.values() for n in d.labels}
+        labels = {d.qualify(n): label for d in designs.values() for n, label in d.labels.items()}
+        env = {**os.environ, "PYTHONPATH": os.pathsep.join([str(PACKAGE_ROOT), str(self.root), os.environ.get("PYTHONPATH", "")])}
+        report = run_mutation(flow=flow, project_root=self.root, design=self.design_path(flow),
+                              code=self.root / self.config["code"], extra=extra,
+                              python=self.config.get("python") or sys.executable, env=env,
+                              cases=int(self.config["cases"]), boxes=boxes, per_box=per_box, limit=limit)
+        out = self.state / "receipts" / flow
+        out.mkdir(parents=True, exist_ok=True)
+        data = report.to_json() | {"labels": labels}
+        (out / "mutation.json").write_text(json.dumps(data, indent=2))
+        (out / "mutation.md").write_text(render_markdown(report, labels))
+        return data
 
     def last_check(self, flow: str) -> dict[str, Any] | None:
         path = self.state / "receipts" / flow / "receipt.json"
@@ -597,6 +747,113 @@ class Project:
             out += [f"- {p}" for p in result.get("problems", [])]
         return "\n".join(out)
 
+
+    # --- verifying: a separate agent writes the checks without seeing the code ------
+
+    def interface_text(self) -> str:
+        from espalier.interface import interface
+        return interface(self.root / self.config["code"])
+
+    def verify_state(self) -> dict[str, Any]:
+        path = self.state / "verify" / "state.json"
+        return json.loads(path.read_text()) if path.exists() else {"status": "idle"}
+
+    def _set_verify(self, **changes: Any) -> dict[str, Any]:
+        state = {**self.verify_state(), **changes}
+        (self.state / "verify" / "state.json").write_text(json.dumps(state, indent=2))
+        return state
+
+    def verify_gaps(self) -> list[str]:
+        """What is missing from the checks, judged without running the code: every check file parses, the
+        harness defines run(cases, seed), and every rule in every design has a definition with its exact words."""
+        import py_compile
+        gaps: list[str] = []
+        for key in ("rules", "harness"):
+            path = self.root / self.config[key]
+            if not path.exists():
+                gaps.append(f"{self.config[key]} does not exist yet")
+                continue
+            try:
+                py_compile.compile(str(path), doraise=True)
+            except py_compile.PyCompileError as exc:
+                gaps.append(f"{self.config[key]} does not parse: {exc.msg.strip().splitlines()[-1]}")
+        harness = self.root / self.config["harness"]
+        if harness.exists() and not re.search(r"^def run\(\s*cases\b[^,)]*,\s*seed\b", harness.read_text(), re.M):
+            gaps.append(f"{self.config['harness']} must define run(cases, seed)")
+        rules = (self.root / self.config["rules"]).read_text() if (self.root / self.config["rules"]).exists() else ""
+        for flow in self.flows():
+            for layer in [flow, *self.layers(flow)]:
+                design = self.draft(layer)
+                for r in design.rules:
+                    if r.writes is None and r.text not in rules:
+                        where = design.label(design.qualify(r.step)) if r.step else "the whole flow"
+                        gaps.append(f"rule “{r.text}” ({where}) has no definition in {self.config['rules']}")
+        return gaps
+
+    def _code_hashes(self) -> dict[str, str]:
+        import hashlib
+        code = self.root / self.config["code"]
+        return {p.relative_to(self.root).as_posix(): hashlib.sha256(p.read_bytes()).hexdigest()
+                for p in sorted(code.rglob("*")) if p.is_file() and "__pycache__" not in p.parts}
+
+    def start_verify(self, agent: str | None = None, wait: bool = False) -> dict[str, Any]:
+        """Ask a second agent, which never sees the code, to write the checks from the design and the interface.
+
+        The builder writes the code; this agent writes the rule definitions and the harness. The guard keeps
+        them apart: while verifying, the code cannot be read and only the checks can be written; with
+        ``isolate_checks`` on, the builder cannot change the checks.
+        """
+        agent = agent or self.config["agent"]
+        if agent not in AGENTS:
+            raise WorkspaceError(f"unknown agent {agent!r}; use one of {', '.join(AGENTS)}")
+        if self.build_state().status in ("running", "compiling", "checking"):
+            raise WorkspaceError("a build is running; wait for it before verifying")
+        (self.state / "verify" / "interface.py").write_text(self.interface_text())
+        brief = self.state / "verify" / "brief.md"
+        brief.write_text(self._verify_brief())
+        state = self._set_verify(status="running", agent=agent, started_at=_now(), message="",
+                                 code_hashes=self._code_hashes())
+        if agent == "handoff":
+            self._run_agent(brief.read_text(), "verify", "handoff")
+            return self._set_verify(status="waiting_for_agent", message=(
+                f"Ask a separate agent (not the one that wrote the code) to follow {brief.relative_to(self.root)}, "
+                "then run `esp verify --done`."))
+        def run() -> None:
+            try:
+                self._run_agent(brief.read_text(), "verify", agent)
+                self.finish_verify()
+            except Exception as exc:  # noqa: BLE001
+                self._set_verify(status="failed", message=str(exc))
+        if wait:
+            run()
+        else:
+            threading.Thread(target=run, daemon=True).start()
+        return state
+
+    def finish_verify(self) -> dict[str, Any]:
+        state = self.verify_state()
+        if state.get("status") not in ("running", "waiting_for_agent", "failed"):
+            raise WorkspaceError("no verification is in progress. Start one (`esp verify`).")
+        before, now = state.get("code_hashes", {}), self._code_hashes()
+        touched = sorted(f for f in set(before) | set(now) if before.get(f) != now.get(f))
+        if touched:
+            return self._set_verify(status="failed", message="the verifier changed the code, which it must not do: "
+                                    + ", ".join(touched))
+        gaps = self.verify_gaps()
+        if gaps:
+            return self._set_verify(status="failed", gaps=gaps, message="The checks are not complete: " + "; ".join(gaps[:5]))
+        return self._set_verify(status="ready", gaps=[], finished_at=_now(),
+                                message="The checks are written. Compile to see whether the code meets them (`esp compile`).")
+
+    def _verify_brief(self) -> str:
+        sections = []
+        for flow in self.flows():
+            for layer in [flow, *self.layers(flow)]:
+                sections.append(f"### `{layer}` ({self.design_path(layer).relative_to(self.root)})\n\n"
+                                f"```mermaid\n{self.draft_text(layer).strip()}\n```\n")
+        return _VERIFY_BRIEF.format(designs="\n".join(sections), rules=self.config["rules"],
+                                    harness=self.config["harness"], code=self.config["code"],
+                                    interface=(self.state / "verify" / "interface.py").relative_to(self.root))
 
     # --- planning: the agent fills in the lower layers, before any code -------------
 
@@ -879,7 +1136,9 @@ class Project:
         for flow in self.flows():
             check = self.last_check(flow) or {}
             for sc in check.get("scenarios", []):
-                from_checks[sc["id"]] = {**sc, "ran_at": check.get("created_at", ""), "steps": [], "path": [], "rules": [],
+                meta = self.state / "receipts" / flow / "receipt.meta.json"
+                ran_at = check.get("created_at") or (json.loads(meta.read_text()).get("created_at", "") if meta.exists() else "")
+                from_checks[sc["id"]] = {**sc, "ran_at": ran_at, "steps": [], "path": [], "rules": [],
                                          "tags": [], "hashes": {}, "in_check": True}
         for level, files in self.test_files().items():
             for file in files:
@@ -1578,6 +1837,47 @@ _AGENT_NAMES = {"claude": "Claude Code", "codex": "Codex", "handoff": "your agen
 AGENT_FILES = ("CLAUDE.md", "AGENTS.md", ".mcp.json", ".claude/settings.json")
 
 
+_VERIFY_BRIEF = """# Verify: write the checks from the design, without the code
+
+You are the **verifier**. Another agent wrote the code; you write what it is checked against. You will not see
+the code: reading `{code}` is blocked, and so are shell commands. Work only from:
+
+- the design below (its rules say what must hold), and
+- the interface of the code, `{interface}`: the names, signatures, `@node` markers and docstrings, no bodies.
+
+Write:
+
+1. **`{rules}`**: one `@rule("<flow>.<box>", "<the rule's exact words>")` per rule in the design. Each
+   gets a `ctx` with `ctx.inputs` (the box's arguments), `ctx.output` (what it returned), `ctx.failed`, and
+   returns `None` when the rule holds, a short reason when it doesn't, or `NOT_APPLICABLE`. Judge what the
+   **rule says**, all of it: if it says a record is kept, check the record, not just the return value.
+2. **`{harness}`**: `def run(cases, seed)` that drives the flow through every arrow of the design, with a
+   seeded `random.Random(seed)`, including the edge cases the rules name (boundaries: equal to the limit, one
+   over, one under).
+
+If the design has `%% writes <box>: ...` lines, the compiler itself checks that each box changes nothing in
+the watched state except those paths, and that nothing changes between boxes; do not write rules for them.
+Call `watch(lambda: <the state>)` once at the start of `run` (`from espalier import watch`); then every rule
+gets `ctx.before` and `ctx.after` (that state when the box started and finished) and `ctx.changes()`.
+
+`ctx.inputs`, `ctx.output`, `ctx.before` and `ctx.after` are copies taken at the moment the box ran (so later
+steps can't rewrite them): compare them by value (`==`), never by identity (`is`).
+
+Take every number and condition from the design, never guess one from a name. If the design does not say
+enough to write a rule, write the strictest reading and say so in your final message. Do not change the code
+or the design.
+
+## The design
+
+{designs}
+"""
+
+
+def _mutant_key(m: dict[str, Any]) -> str:
+    """A planted bug by where and what, without line numbers, so unrelated edits don't un-accept it."""
+    return f"{m['box']}|{m['kind']}|{m['change']}"
+
+
 def _agent_failure(agent: str | int, output: str) -> str:
     name = _AGENT_NAMES.get(str(agent), "The model") if isinstance(agent, str) else "Claude Code"
     lowered = output.lower()
@@ -1622,10 +1922,13 @@ with NOTE: that says in plain words what you changed or anything you were unsure
 _HARNESS_STUB = '''"""Drives the flows ({flows}) with generated cases. Espalier records every annotated step."""
 import random
 
+from espalier import watch
+
 
 def run(cases: int, seed: int):
     rng = random.Random(seed)
     world = None  # build fake external services and test data here, using rng only
+    watch(lambda: world)  # every step records this state before and after: ctx.before, ctx.after, ctx.changes()
     for _ in range(cases):
         pass  # call a flow's entry point with varied inputs; reach every arrow in the design
     return world  # rules see this as ctx.world

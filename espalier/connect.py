@@ -94,7 +94,8 @@ def run_stop_check(stage: str, root: Path) -> int:
             problems = []
         except (DesignError, WorkspaceError) as exc:
             problems = [str(exc)]
-    else:
+    elif stage == "verify":
+        problems = project.verify_gaps()  # whether the checks are complete, never how the code behaves under them
         summary = ProjectBackend(project).check(None)
         problems = [] if summary["passed"] else summary["problems"]
     if not problems:
@@ -103,7 +104,8 @@ def run_stop_check(stage: str, root: Path) -> int:
     if _attempts(payload, bump=True) > MAX_STOP_ATTEMPTS:
         print(f"Espalier: still failing after {MAX_STOP_ATTEMPTS} attempts; stopping anyway.", file=sys.stderr)
         return 0
-    what = "The designs do not parse" if stage == "plan" else "The code does not match its design yet"
+    what = {"plan": "The designs do not parse", "verify": "The checks are not complete yet"}.get(
+        stage, "The code does not match its design yet")
     print(f"{what}. Fix these, then finish again (or say in your final message why you can't):\n"
           + "\n".join(f"- {p}" for p in problems[:30]), file=sys.stderr)
     return 2

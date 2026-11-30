@@ -12,7 +12,7 @@ from pathlib import Path
 from typing import Any
 
 from espalier.annotate import Span
-from espalier.design import Design
+from espalier.design import Design, edge_label_set
 from espalier.rules import NOT_APPLICABLE, Rule, RunContext
 
 MAX_EXAMPLES = 3
@@ -150,22 +150,25 @@ def _check_run(design: Design, root: Span, steps: list[Span], declared: set[str]
             names = ", ".join(sorted(design.label(p) for p in preds))
             result.add(step.node_id, f"run {root.span_id}: ran without any step before it ({names})")
             continue
-        for pred in ran_preds:
-            if any(p.end_seq is not None and p.end_seq < step.start_seq for p in ran[pred]):
-                result.edges_seen.add((pred, step.node_id))
-            else:
-                result.add(step.node_id, f"run {root.span_id}: started before '{design.label(pred)}' finished")
-            label = design.edge_labels.get((design.local(pred), design.local(step.node_id)))
-            chosen = {p.branch for p in ran[pred] if p.branch is not None}
-            if label and chosen and label not in chosen:
-                result.add(step.node_id, f"run {root.span_id}: took the '{label}' arrow after '{design.label(pred)}' "
-                                         f"chose '{', '.join(sorted(chosen))}'")
+        # The run reached this step along one arrow: the one from the predecessor that finished most recently
+        # before it started. Only that arrow is judged, so a box several decisions lead into (a merge) is not
+        # blamed on decisions that ran earlier and chose to go on.
+        before = [(pred, s) for pred in ran_preds for s in ran[pred] if s.end_seq is not None and s.end_seq < step.start_seq]
+        if not before:
+            result.add(step.node_id, f"run {root.span_id}: started before '{design.label(ran_preds[0])}' finished")
+            continue
+        pred, came = max(before, key=lambda ps: ps[1].end_seq)
+        result.edges_seen.add((pred, step.node_id))
+        labels = edge_label_set(design.edge_labels.get((design.local(pred), design.local(step.node_id))))
+        if labels and came.branch is not None and came.branch not in labels:
+            result.add(step.node_id, f"run {root.span_id}: took the '{' or '.join(sorted(labels))}' arrow after "
+                                     f"'{design.label(pred)}' chose '{came.branch}'")
 
 
 def _check_choice(design: Design, root: Span, step: Span, result: Conformance) -> None:
     """A decision with labeled arrows must say which one it takes, and it must be one of them."""
     local = design.local(step.node_id)
-    labels = {design.edge_labels[e] for e in design.edges if e[0] == local and e in design.edge_labels}
+    labels = {x for e in design.edges if e[0] == local for x in edge_label_set(design.edge_labels.get(e))}
     is_decision = design.shapes.get(local) == "{" or len(labels) >= 2
     if not is_decision or step.error is not None:
         return
@@ -231,7 +234,7 @@ def check_rules(rules: list[Rule], spans: list[Span], design: Design, world: Any
                 passing.append(context)
         result.reads = sorted(reads)
         if result.checked and not result.failed:
-            if reads & {"output", "inputs"}:
+            if reads & {"output", "inputs", "before", "after"}:
                 pool = [s.output for s in spans if s.node_id == item.node_id and s.error is None and s.output is not None][:200]
                 _probe_sensitivity(item, passing, result, reads, pool=pool)
             elif reads & {"world", "root"}:
@@ -273,7 +276,7 @@ class _Watched:
         self._span, self._reads = span, reads
 
     def __getattr__(self, name: str) -> Any:
-        if name in ("inputs", "output", "error", "branch"):
+        if name in ("inputs", "output", "error", "branch", "before", "after"):
             self._reads.add(name)
         return getattr(self._span, name)
 
@@ -295,6 +298,12 @@ def _probe_sensitivity(item: Rule, passing: list[RunContext], result: RuleResult
         variants: list[Span] = []
         if reads is None or "output" in reads:
             variants += [replace(context.span, output=v) for v in _cross_variants(context.span.output, others) + _variants(context.span.output)]
+        if reads is not None and "after" in reads:  # what the step left behind, swapped for another run's
+            other_after = [c.span.after for c in passing[i + 1:i + 40] if c.span.after is not None][:6]
+            variants += [replace(context.span, after=v) for v in _cross_variants(context.span.after, other_after)]
+        if reads is not None and "before" in reads and "after" not in reads:
+            other_before = [c.span.before for c in passing[i + 1:i + 40] if c.span.before is not None][:6]
+            variants += [replace(context.span, before=v) for v in _cross_variants(context.span.before, other_before)]
         if reads is not None and "inputs" in reads:
             other_inputs = [c.span.inputs for c in passing[i + 1:i + 40]][:6]
             variants += [replace(context.span, inputs=v) for v in _cross_variants(context.span.inputs, other_inputs) + _variants(context.span.inputs)]
@@ -527,7 +536,7 @@ def unexercised_edges(design: Design, conformance: Conformance) -> list[tuple[st
     out = []
     for a, b in design.edges:
         edge = (design.qualify(a), design.qualify(b))
-        label = design.edge_labels.get((a, b))
-        if edge not in conformance.edges_seen and not (label and (edge[0], label) in conformance.chosen):
+        labels = edge_label_set(design.edge_labels.get((a, b)))
+        if edge not in conformance.edges_seen and not any((edge[0], x) in conformance.chosen for x in labels):
             out.append(edge)
     return sorted(out)

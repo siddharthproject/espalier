@@ -42,22 +42,46 @@ from pathlib import Path
 _ARROW = re.compile(r"\s*(?:-->|-\.->|==>)(?:\|[^|]*\|)?\s*")
 _NODE = re.compile(r"^\s*([A-Za-z_][\w-]*)\s*(?:([\[\(\{]+)(.*?)[\]\)\}]+)?\s*$")
 _FLOW = re.compile(r"^%%\s*flow:\s*([\w.-]+)\s*$")
+_WRITES = re.compile(r"^%%\s*writes\s+([A-Za-z_][\w-]*)\s*:\s*(.+)$")
 _RULE = re.compile(r"^%%\s*rule(?:\s+([A-Za-z_][\w-]*))?\s*:\s*(.+)$")
 _DECISION = re.compile(
     r"^%%\s*decision(?:\s+([A-Za-z_][\w-]*))?\s*:\s*([^=]+?)\s*=\s*(.*?)"
-    r"(?:\s*\((stated|filled|assumed|open)\))?(?:\s*options:\s*(.+))?\s*$"
+    r"(?:\s*\((stated|filled|assumed|open|observed)\))?(?:\s*options:\s*(.+))?\s*$"
 )
 _DIRECTIVE = re.compile(r"^%%\s*([a-z][\w-]*):\s*(.*)$")
 _SHAPES = {"[": ("[", "]"), "([": ("([", "])"), "{": ("{", "}"), "(": ("(", ")"), "[[": ("[[", "]]")}
+
+
+LABEL_SEP = " · "  # several labels on one arrow: Mermaid draws them as one label, Espalier keeps each
+
+
+def edge_label_set(label: str | None) -> set[str]:
+    """The labels on an arrow: "unknown_order · not_owner" -> {"unknown_order", "not_owner"}."""
+    return {part.strip() for part in label.split(LABEL_SEP.strip())} - {""} if label else set()
 
 
 @dataclass
 class DesignRule:
     step: str | None  # local step id, or None for a rule about the whole flow
     text: str
+    writes: list[str] | None = None  # set when the rule comes from a `%% writes box: ...` line (the frame rule)
+    implicit: bool = False  # not written in the design: a decision with no writes line writes nothing
 
 
-ORIGINS = ("stated", "filled", "assumed", "open")
+FRAME_PREFIX = "changes nothing in the watched state"
+
+
+OUTSIDE_RULE = "the watched state changes only inside the design's boxes, never between them"
+
+
+def writes_rule_text(paths: list[str]) -> str:
+    """The rule a `%% writes` line stands for, in words."""
+    if [p.lower() for p in paths] == ["nothing"]:
+        return "changes nothing in the watched state"
+    return "changes nothing in the watched state except " + ", ".join(paths)
+
+
+ORIGINS = ("stated", "filled", "assumed", "open", "observed")  # observed: found in existing code by an import, not yet confirmed
 
 
 @dataclass
@@ -102,7 +126,7 @@ class Design:
         return values[0] if values and values[0] in ORIGINS else "stated"
 
     def step_origin(self, local_id: str) -> str:
-        for origin in ("assumed", "filled", "stated"):
+        for origin in ("assumed", "filled", "observed", "stated"):
             if local_id in self.directive_list(origin):
                 return origin
         return self.default_origin
@@ -159,6 +183,12 @@ def parse_design(text: str, where: str = "design") -> Design:
                 [o.strip() for o in options.split("|") if o.strip()] if options else [],
             ))
             continue
+        if match := _WRITES.match(line):
+            paths = [p.strip() for p in match.group(2).split(",") if p.strip()]
+            design.rules.append(DesignRule(match.group(1), writes_rule_text(paths), writes=paths))
+            if not any(r.step is None and r.writes is not None for r in design.rules):
+                design.rules.append(DesignRule(None, OUTSIDE_RULE, writes=[]))  # once a box declares writes, none happen between boxes
+            continue
         if match := _RULE.match(line):
             design.rules.append(DesignRule(match.group(1), match.group(2).strip()))
             continue
@@ -183,9 +213,18 @@ def parse_design(text: str, where: str = "design") -> Design:
                     if (a, b) not in design.edges:
                         design.edge_order.append((a, b))
                     design.edges.add((a, b))
-                    if label:
-                        design.edge_labels[(a, b)] = label
+                    if label:  # two labelled arrows between the same boxes keep both labels ("a · b")
+                        known = edge_label_set(design.edge_labels.get((a, b)))
+                        design.edge_labels[(a, b)] = LABEL_SEP.join(sorted(known | {label})) if known else label
 
+    declared = {r.step for r in design.rules if r.writes is not None and r.step}
+    if declared:  # once a design says what boxes write, a decision writes nothing unless it says otherwise
+        for local, shape in design.shapes.items():
+            if shape == "{" and local not in declared:
+                design.rules.append(DesignRule(local, writes_rule_text(["nothing"]), writes=["nothing"], implicit=True))
+    for value in design.directive_list("origin"):
+        if value not in ORIGINS:
+            raise DesignError(f"{where}: '%% origin: {value}' is not an origin Espalier knows. Use one of: {', '.join(ORIGINS)}.")
     if not design.flow:
         raise DesignError(f"{where}: missing '%% flow: <name>' line (it names the flow, e.g. '%% flow: checkout')")
     for rule in design.rules:
@@ -226,7 +265,12 @@ def render_mermaid(design: Design) -> str:
         if values:
             lines.append(f"%% {key}: {', '.join(values)}")
     for rule in design.rules:
-        lines.append(f"%% rule {rule.step}: {rule.text}" if rule.step else f"%% rule: {rule.text}")
+        if rule.writes is not None and (rule.step is None or rule.implicit):
+            continue  # stands for the %% writes lines themselves, or for a decision's default
+        if rule.writes is not None:
+            lines.append(f"%% writes {rule.step}: {', '.join(rule.writes)}")
+        else:
+            lines.append(f"%% rule {rule.step}: {rule.text}" if rule.step else f"%% rule: {rule.text}")
     for d in design.decisions:
         head = f"%% decision {d.step}:" if d.step else "%% decision:"
         tail = f" options: {' | '.join(d.options)}" if d.options else ""

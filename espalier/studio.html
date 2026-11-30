@@ -79,7 +79,7 @@ iframe.receipt{width:100%;height:100%;border:none;background:#fff}
 .ti .tw{width:14px;text-align:center;color:var(--muted);flex:none;font-size:10px} .ti .ic{width:16px;text-align:center;flex:none}
 .ti .lbl{overflow:hidden;text-overflow:ellipsis;flex:1;min-width:0} .ti .meta{color:var(--muted);font-size:11px}
 .od{display:inline-block;width:8px;height:8px;border-radius:50%;flex:none}
-.od-stated{background:#2f5bd3} .od-filled{background:#1e8449} .od-assumed{background:#d68910} .od-open{background:transparent;border:1.5px dashed #8e44ad}
+.od-stated{background:#2f5bd3} .od-filled{background:#1e8449} .od-assumed{background:#d68910} .od-observed{background:#6b7a8f} .od-open{background:transparent;border:1.5px dashed #8e44ad}
 .vk{font-size:11px;font-weight:700} .vk-tested,.vk-verified{color:var(--add)} .vk-failed,.vk-undeclared{color:var(--rem)} .vk-unchecked,.vk-no_rule{color:var(--muted)} .vk-not_run,.vk-not_annotated{color:var(--chg)}
 
 /* inspector */
@@ -92,7 +92,7 @@ iframe.receipt{width:100%;height:100%;border:none;background:#fff}
 .verdict{display:inline-block;padding:0 7px;border-radius:9px;font-size:11.5px;border:1px solid var(--line)}
 .v-tested,.v-verified{color:var(--add);border-color:var(--add)} .v-failed,.v-undeclared{color:var(--rem);border-color:var(--rem)} .v-unchecked,.v-no_rule{color:var(--muted)} .v-not_run,.v-not_annotated{color:var(--chg);border-color:var(--chg)}
 .o{display:inline-block;padding:0 6px;border-radius:9px;font-size:11px;border:1.5px solid}
-.o-stated{color:#2f5bd3;border-color:#2f5bd3} .o-filled{color:var(--add);border-color:var(--add)} .o-assumed{color:var(--chg);border-color:var(--chg)} .o-open{color:var(--open);border-color:var(--open);border-style:dashed}
+.o-stated{color:#2f5bd3;border-color:#2f5bd3} .o-observed{color:#6b7a8f;border-color:#6b7a8f;border-style:dotted} .o-filled{color:var(--add);border-color:var(--add)} .o-assumed{color:var(--chg);border-color:var(--chg)} .o-open{color:var(--open);border-color:var(--open);border-style:dashed}
 .dec{display:flex;gap:6px;align-items:baseline;padding:2px 0} .dec .t{flex:1}
 .plist{margin:4px 0;padding-left:16px} .plist li{margin:2px 0}
 .ask{display:flex;gap:6px;margin-top:6px} .ask input{flex:1}
@@ -218,8 +218,8 @@ let side = store.get("side", "design"), ptab = store.get("ptab", "problems"), pa
 let lens = store.get("lens", {check:true, origin:true, draft:true}), editMode = store.get("editMode", "diagram");
 let tabs = [], active = -1, selected = null;   // selected: step id in the active design tab
 let expanded = store.get("expanded", {}), textCache = {};
-const ORIGIN = {stated:"you", filled:"agent", assumed:"agent assumed", open:"open question"};
-const ORIGIN_TIP = {stated:"you said this", filled:"the agent filled this in (an implementation detail)", assumed:"the agent guessed this, and it changes behavior", open:"waiting for your answer"};
+const ORIGIN = {stated:"you", filled:"agent", assumed:"agent assumed", open:"open question", observed:"found in code"};
+const ORIGIN_TIP = {stated:"you said this", filled:"the agent filled this in (an implementation detail)", assumed:"the agent guessed this, and it changes behavior", open:"waiting for your answer", observed:"found in the existing code by an import; nobody has confirmed it yet"};
 
 function toast(msg, ms=4000){ const t=$("toast"); t.textContent=msg; t.style.display="block"; clearTimeout(t._h); t._h=setTimeout(()=>t.style.display="none", ms); }
 async function api(path, body){
@@ -481,9 +481,9 @@ function renderDesignTab(t){
 
 function palette(){ const dark = document.documentElement.dataset.theme==="dark" || (!document.documentElement.dataset.theme && matchMedia("(prefers-color-scheme: dark)").matches);
   return dark ? {text:"#ecebe6", base:"#262624", neutral:"#7d7d78", fill:{tested:"#183d26", verified:"#183d26", failed:"#4d1f1b", undeclared:"#4d1f1b", unchecked:"#2a2a28", no_rule:"#2a2a28", not_run:"#4a3a14", not_annotated:"#4a3a14"},
-                 stroke:{stated:"#7c9cff", filled:"#4cc27a", assumed:"#e9a93b", open:"#c48be0"}, dark:true}
+                 stroke:{stated:"#7c9cff", filled:"#4cc27a", assumed:"#e9a93b", open:"#c48be0", observed:"#9aa8bb"}, dark:true}
               : {text:"#111", base:"#ffffff", neutral:"#8a8a85", fill:{tested:"#dff5e3", verified:"#dff5e3", failed:"#fde2e1", undeclared:"#fde2e1", unchecked:"#f1f1ef", no_rule:"#f1f1ef", not_run:"#fff4d6", not_annotated:"#fff4d6"},
-                 stroke:{stated:"#2f5bd3", filled:"#1e8449", assumed:"#b9770e", open:"#8e44ad"}, dark:false}; }
+                 stroke:{stated:"#2f5bd3", filled:"#1e8449", assumed:"#b9770e", open:"#8e44ad", observed:"#6b7a8f"}, dark:false}; }
 
 function designSource(d){
   // one diagram, three overlays: fill = last compile, border colour = who decided, dashes = not built yet
@@ -513,7 +513,7 @@ function designSource(d){
 function legendFor(d){
   const P = palette(), bits = [];
   if(lens.check) bits.push(d.check ? [["verified","verified by rules"],["no_rule","ran, no rule"],["failed","doesn't compile"],["not_run","never ran / no code"]].map(([k,l])=>`<span><span class="sw" style="background:${P.fill[k]};border-color:${P.fill[k]}"></span>${l}</span>`).join("") + ` <span>${esc(d.check.summary||"")}</span>` : `<span>not compiled yet</span>`);
-  if(lens.origin) bits.push([["stated","you"],["filled","agent filled"],["assumed","agent assumed"],["open","open question"]].map(([k,l])=>`<span><span class="sw" style="border-color:${P.stroke[k]}"></span>${l}</span>`).join(""));
+  if(lens.origin) bits.push([["stated","you"],["filled","agent filled"],["assumed","agent assumed"],["open","open question"],["observed","found in code"]].map(([k,l])=>`<span><span class="sw" style="border-color:${P.stroke[k]}"></span>${l}</span>`).join(""));
   if(lens.draft && d.built && d.changes.length) bits.push(`<span>dashed = new, dotted = changed, ✕ = removed (not built yet)</span>`);
   if(d.steps.some(s=>s.inner)) bits.push(`<span>thick border = has an inner layer (double-click)</span>`);
   return bits.join(`<span class="muted">·</span>`);
