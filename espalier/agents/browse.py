@@ -28,6 +28,7 @@ class Listing:
     path: str  # the folder listed (resolved)
     parent: str | None  # None at the home folder
     project: bool  # is the listed folder itself a project
+    code: bool = False  # does it hold Python code (in it or one level down), so it could be imported
     folders: list[Folder] = field(default_factory=list)
     message: str = ""
 
@@ -86,7 +87,26 @@ def _listing(path: str, home: str) -> Listing:
         if len(folders) >= MAX_ENTRIES:
             break
     parent = None if path == root else os.path.dirname(path)
-    return Listing(path=path, parent=parent, project=_is_project(path), folders=folders)
+    return Listing(path=path, parent=parent, project=_is_project(path), folders=folders, code=_has_code(path))
+
+
+PROJECT_FILES = ("pyproject.toml", "setup.py", "setup.cfg", "requirements.txt")
+
+
+def _has_code(path: str) -> bool:
+    """Something to import: a Python file in the folder, a Python project file, or Python files in src/.
+    It never looks inside other folders (that would be slow at the home folder, and some are private)."""
+    try:
+        names = os.listdir(path)
+    except OSError:
+        return False
+    if any(n.endswith(".py") and os.path.isfile(os.path.join(path, n)) for n in names) or any(n in names for n in PROJECT_FILES):
+        return True
+    src = os.path.join(path, "src")
+    try:
+        return os.path.isdir(src) and any(n.endswith(".py") for n in os.listdir(src))
+    except OSError:
+        return False
 
 
 @node("browse.refuse")

@@ -605,6 +605,21 @@ def browse_marks_projects(ctx):
     return None if not wrong else f"marked wrongly: {wrong}"
 
 
+@rule("browse", "says whether the listed folder holds code that could be imported (a Python file or project file in it, or Python files in its src folder), without listing the files or looking inside other folders")
+def browse_says_code(ctx):
+    if ctx.failed:
+        return NOT_APPLICABLE
+    p = ctx.output.path
+    names = os.listdir(p) if os.path.isdir(p) else []
+    src = os.path.join(p, "src")
+    has = any(n.endswith(".py") and os.path.isfile(os.path.join(p, n)) for n in names) or any(
+        n in names for n in ("pyproject.toml", "setup.py", "setup.cfg", "requirements.txt")) or (
+        os.path.isdir(src) and any(x.endswith(".py") for x in os.listdir(src)))
+    if ctx.output.code != has:
+        return f"said code={ctx.output.code} for {p}, but it {'has' if has else 'has no'} Python files"
+    return None if all(not f.name.endswith(".py") for f in ctx.output.folders) else "a Python file was listed"
+
+
 @rule("browse.refuse", "a refusal starts you back at your home folder and says why")
 def browse_refusal(ctx):
     if ctx.failed:

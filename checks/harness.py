@@ -291,13 +291,15 @@ def _browsing(world, rng, count):
     (home / "projects/shop/espalier.json").write_text("{}")
     (home / "projects/old-one/semantic-os.json").write_text("{}")
     (home / "projects/notes/todo.txt").write_text("files are never listed")
+    (home / "projects/legacy/app").mkdir(parents=True, exist_ok=True)
+    (home / "projects/legacy/app/main.py").write_text("print('an app built elsewhere')\n")
     (home / ".ssh/id_rsa").write_text("never listed")
     outside = world.base / "outside-home"
     (outside / "secret-project").mkdir(parents=True)
     (outside / "secret-project/espalier.json").write_text("{}")
     (home / "projects/escape").symlink_to(outside)
     world.browse_home = str(home)
-    asks = ["", "projects", "projects/shop", "Documents", "/etc", "..", "../outside-home", str(outside),
+    asks = ["", "projects", "projects/shop", "projects/legacy", "projects/legacy/app", "Documents", "/etc", "..", "../outside-home", str(outside),
             "projects/escape", "projects/notes/todo.txt", "missing", ".ssh", str(home / "projects"), "~"]
     for n in range(count):
         asked = asks[n % len(asks)] if n < len(asks) * 2 else rng.choice(asks)

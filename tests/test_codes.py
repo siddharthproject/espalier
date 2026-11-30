@@ -51,3 +51,39 @@ def test_the_simplest_failing_run_is_shown_first():
     rule = Rule("f.s", "never negative", lambda ctx: f"{len(ctx.inputs['items'])} items gave {ctx.output}")
     result = check_rules([rule], spans, design, None)[0]
     assert result.examples[0] == "2 items gave -1"
+
+
+def test_import_writes_design_markers_and_harness_and_tests_still_pass(tmp_path):
+    from pathlib import Path
+    from espalier.importer import analyze, apply
+    from espalier.workspace import Project
+    (tmp_path / "app").mkdir()
+    (tmp_path / "app" / "__init__.py").write_text("")
+    (tmp_path / "app" / "shop.py").write_text(
+        "def price(n):\n    return n * 10\n\n\ndef total(items):\n    if not items:\n        return 0\n"
+        "    return sum(price(n) for n in items)\n")
+    (tmp_path / "tests").mkdir()
+    (tmp_path / "tests" / "test_shop.py").write_text(
+        "from app.shop import total\n\n\ndef test_total():\n    assert total([1, 2]) == 30\n    assert total([]) == 0\n")
+    plan = analyze(tmp_path)
+    assert plan.entry.endswith("::total") and plan.flow == "shop" and plan.code == "app"
+    result = apply(plan)
+    assert result["ok"] and result["tests_before"] == result["tests_after"] == "1 passed"
+    assert '@node("shop")' in (tmp_path / "app" / "shop.py").read_text()
+    assert "from espalier import node" in (tmp_path / "app" / "shop.py").read_text()
+    summary = Project(tmp_path).check("shop")
+    assert summary["passed"], summary.get("problems") or summary.get("error")
+    life = Project(tmp_path).lifecycle()
+    assert life["next"]["action"] == "approve"
+
+
+def test_an_import_that_would_change_the_tests_is_rolled_back(tmp_path, monkeypatch):
+    from espalier import importer
+    (tmp_path / "app.py").write_text("def run(x):\n    return helper(x)\n\n\ndef helper(x):\n    return x + 1\n")
+    (tmp_path / "test_app.py").write_text("from app import run\n\n\ndef test_run():\n    assert run(1) == 2\n")
+    original = (tmp_path / "app.py").read_text()
+    calls = iter([(0, "1 passed"), (1, "1 failed")])
+    monkeypatch.setattr(importer, "_run_tests", lambda root, tests: next(calls))
+    result = importer.apply(importer.analyze(tmp_path))
+    assert not result["ok"] and "taken out again" in result["message"]
+    assert (tmp_path / "app.py").read_text() == original and not (tmp_path / "espalier.json").exists()

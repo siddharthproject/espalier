@@ -3,6 +3,45 @@
 What changed in Espalier, newest first. Each entry says what you can now do, and the compiler idea it
 comes from where there is one.
 
+## 2026-11-30 · Project lifecycle and import
+
+### Added
+- **Bring in existing code.** `esp import <folder>` (and "Bring in existing code" in the studio) reads a project
+  built elsewhere and writes everything Espalier needs: `espalier.json`, a design drawn from the code's call tree
+  (a function that calls others gets an inner layer), one `@node` marker line per function, and a harness that runs
+  the project's own tests as the compile's cases. Nothing is written without `--yes` (or Import in the studio) after
+  a preview. The tests run before and after the markers go in; if their result changes, the markers come out again
+  and nothing else is written. Originals are backed up in `.espalier/import/backup/`. Steps found in the code are
+  marked "observed"; boxes that change state are listed as to-dos instead of invented rules.
+- **The lifecycle.** Every project goes Research → Design → Build → Compile → Version. `esp` (no arguments) and
+  `esp next` show where the project stands and the one next step; the studio shows the same as a bar at the top,
+  with a button for that step.
+- **New project from words.** `esp new <name> "what it should do"` and the studio's "New project" create the
+  project, keep the words as the first research note (`notes/brief.md`), and draft the design from them. If no
+  model is available, it says so and the project is still created.
+- **A welcome with three doors:** New project, Bring in existing code, Open a project. Opening a folder that has
+  code but no Espalier project offers to import it instead of failing.
+- `%% can-stop-after: start, <box>` in a design: a run may end there (for code that returns early).
+
+### Changed
+- `esp init` in a folder that already has code points to `esp import` (or `esp init --empty`).
+- Recording a version no longer needs an agent build: code you wrote or imported can be recorded once it
+  compiles and the compile is current. Files that look like secrets are still refused.
+- The folder browser says whether a folder holds Python code (and never looks inside other folders to find out).
+- The next step follows what is really true. With no model signed in, it offers the model-free path ("Add the
+  first step", then "Write the code" from `esp scaffold`, then "Fill in the code" while stubs remain); it never
+  says "wait for the build" when nothing is building; a code change after a version leads to Compile, then Record.
+- Plainer messages: a short "isn't signed in" with the fix; approve explains `--unattended`; compile prints its
+  warnings and what "ran with no rule" means; `esp add-step` warns about a step that isn't connected; import
+  to-dos come with the command to run; a code-only version lists the files it changed.
+- Steps can be named by their label in commands (`--step "Add tip"`), not only by their id.
+- In the studio: "Add the first step" and "Write the code" act directly; "or write it yourself" sits beside Build.
+
+### Checked by
+- Simulated users (a new developer, a returning user, someone importing a project, and a novice developer twice).
+  The novice went from guessing commands to reaching a recorded version in all three journeys by following `esp`
+  alone (knowing the next step 2.5 → 4.5 of 5; recovering from failures 2 → 4.5).
+
 ## 2026-11-30 · Rule language, exhaustiveness, effects (`4e86c40`)
 
 ### Added

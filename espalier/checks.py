@@ -113,7 +113,9 @@ def check_conformance(design: Design, spans: list[Span], owned: tuple[str, ...] 
         result.flow_runs += 1
         steps = [s for s in children[root.span_id] if not any(s.node_id.startswith(o + ".") for o in owned)]
         _check_run(design, root, steps, declared, result)
-        if endings and root.error is None and not any(s.node_id in endings for s in steps):
+        may_stop = set(design.directive_list("can-stop-after"))  # e.g. "start": it may return before any step
+        last = design.local(steps[-1].node_id) if steps else "start"
+        if endings and root.error is None and not any(s.node_id in endings for s in steps) and last not in may_stop:
             result.unfinished_runs += 1
             names = ", ".join(sorted(design.label(n) for n in endings))
             result.add(design.flow, f"run {root.span_id}: returned without reaching an ending step ({names}); "

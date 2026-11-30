@@ -203,8 +203,12 @@ def test_check_without_a_build_and_secrets_are_refused(project: Project):
     (project.root / ".env.local").write_text("KEY=fake")
     state = project.finish_build()
     assert state.status == "failed" and ".env.local" in state.message
-    with pytest.raises(WorkspaceError, match="no compiled build"):
+    with pytest.raises(WorkspaceError, match="nothing compiled to record yet|look like they contain secrets"):
         project.approve()
+    project.check(project.flows()[0])  # even when it compiles without an agent build, a secret is never recorded
+    if (project.last_check(project.flows()[0]) or {}).get("passed"):
+        with pytest.raises(WorkspaceError, match="look like they contain secrets"):
+            project.approve()
 
 
 def test_files_changed_after_check_block_approval(project: Project):

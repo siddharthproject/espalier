@@ -48,9 +48,13 @@ from espalier.workspace import Project, WorkspaceError
 def main(argv: list[str] | None = None) -> int:
     parser = _parser()
     args = parser.parse_args(argv)
-    if not args.command:
-        parser.print_help()
-        return 0
+    if not args.command:  # plain `esp`: where you are, and the one next step
+        try:
+            root = _find_root(Path(args.project))
+        except WorkspaceError:
+            print(_START_HERE)
+            return 0
+        return _print_next(Project(root))
     try:
         return _run(args)
     except (WorkspaceError, DesignError) as exc:
@@ -58,13 +62,96 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
 
+def _compile_hints(result: dict) -> None:
+    """After a compile: the warnings on screen (they were only in the receipt), and what "no rule" means."""
+    for w in result.get("warnings", [])[:6]:
+        print(f"  ⚠ {w}")
+    import re as _re
+    m = _re.search(r"(\d+) ran with no rule", result.get("summary") or "")
+    if m and result.get("passed"):
+        print(f"  {m.group(1)} step(s) have no rule yet: compiling shows they ran in the designed order, not that they did "
+              "the right thing. Add one: esp rule \"what it must do\" --step <step>")
+
+
+_START_HERE = """Espalier: design what it should do, write the code against it, and compile to know it behaves.
+
+You're not in an Espalier project. Start one:
+
+  esp new my-service "a service that reminds people about their todos"
+        a new project; Espalier drafts the design from your words (or leave the words out and draw it)
+  esp import path/to/existing/code
+        bring in a project built elsewhere: Espalier reads the code and writes the design, markers and harness
+  esp studio
+        the same, in the browser
+
+Every project goes: Research → Design → Build → Compile → Version. In a project, `esp` tells you the next step."""
+
+
+def _print_next(project: Project) -> int:
+    life = project.lifecycle()
+    marks = {"done": "✓", "now": "▶", "later": "·", "optional": "○"}
+    print(f"{project.root.name}: " + "  →  ".join(f"{marks[s['state']]} {s['title']}" for s in life["stages"]))
+    for s in life["stages"]:
+        print(f"  {marks[s['state']]} {s['title']:<9} {s['summary']}")
+    n = life["next"]
+    print(f"\nNext: {n['label']}. {n['why'][:1].upper() + n['why'][1:]}.\n  {n['cli']}")
+    return 0
+
+
 def _run(args: argparse.Namespace) -> int:
+    if args.command == "next":
+        return _print_next(Project(_find_root(Path(args.project))))
+    if args.command == "import":
+        from espalier.importer import analyze, apply, render_preview
+        plan = analyze(Path(args.dir), entry=args.entry, flow=args.flow)
+        if not args.yes or plan.entry is None:
+            print(render_preview(plan))
+        if plan.entry is None:
+            return 1
+        if not args.yes:
+            print("\nNothing was written. To import: esp import" + (f" {args.dir}" if args.dir != "." else "") +
+                  (f" --entry {args.entry}" if args.entry else "") + " --yes")
+            return 0
+        result = apply(plan)
+        print("\n" + result["message"])
+        if not result["ok"]:
+            return 1
+        for t in result.get("todo", []):
+            print(f"  to do: {t}")
+        print("\nNext: esp compile   (then `esp` shows where the project stands)")
+        return 0
+    if args.command == "new":
+        target = Path(args.name)
+        if target.exists() and any(target.iterdir()):
+            raise WorkspaceError(f"{target} already has files. To bring existing code in, use: esp import {target}")
+        project = Project.init(target, flow=args.flow or target.name.replace("-", "_"), code=args.code)
+        flow = project.flows()[0]
+        print(f"Created {project.root}")
+        print(f"  design/{flow}.mmd   the design (empty until you describe or draw it)")
+        print(f"  espalier.json      settings (code goes in {project.config['code']}/)")
+        if args.describe:
+            project.brief_path().parent.mkdir(parents=True, exist_ok=True)
+            project.brief_path().write_text(f"# What it should do\n\n{args.describe}\n")
+            print(f"  {project.brief_path().relative_to(project.root)}     your description, kept as the first research note")
+            try:
+                result = project.ask(flow, f"Draft the first design for this: {args.describe}")
+                print(f"\nDrafted the design from your words{': ' + result['note'] if result.get('note') else ''}.")
+            except WorkspaceError as exc:
+                print(f"\nCouldn't draft the design automatically ({exc}).\nDraw it in the studio (esp studio) or add steps: esp add-step \"...\"")
+        print()
+        return _print_next(project)
     if args.command == "init":
+        from espalier.importer import _py_files
+        has_code = [p for p in _py_files(Path(args.dir).resolve()) if ".espalier" not in p.parts][:1] if Path(args.dir).exists() else []
+        if has_code and not args.empty:
+            raise WorkspaceError(f"{Path(args.dir).resolve()} already has code. To bring it in with a design drawn from the code, "
+                                 f"run: esp import {args.dir}\n(or start an empty design next to it anyway: esp init --empty)")
         project = Project.init(Path(args.dir), flow=args.flow, code=args.code)
         flow = project.flows()[0]
         print(f"Started an Espalier project in {project.root}")
         print(f"  design: {project.design_path(flow).relative_to(project.root)}   code: {project.config['code']}/")
-        print("Next: `esp studio` to design in the browser, or `esp ask \"...\"` to describe the flow.")
+        print()
+        _print_next(project)
         return 0
     if args.command == "studio":  # outside a project, the studio opens on its welcome screen
         from espalier.studio import serve
@@ -124,7 +211,12 @@ def _run(args: argparse.Namespace) -> int:
         written = project.scaffold()
         print("\n".join(f"  + {w}" for w in written) if written else "Every design rule already has a definition, and the harness exists.")
         if written:
-            print(f"Stubs fail until written. Edit {project.config['rules']} and {project.config['harness']}.")
+            code = sorted({str(p.relative_to(project.root)) for p in (project.root / project.config["code"]).rglob("*.py")
+                           if "NotImplementedError" in p.read_text()}) if (project.root / project.config["code"]).exists() else []
+            print("Fill these in (each stub says what its step must do, and fails until it's written):")
+            for f in code + [project.config["harness"]] + ([project.config["rules"]] if (project.root / project.config["rules"]).exists() else []):
+                print(f"  {f}")
+            print("Then: esp compile")
         return 0
     if args.command == "undo":
         print(f"Undid: {project.undo(flow)}")
@@ -142,6 +234,7 @@ def _run(args: argparse.Namespace) -> int:
         print(result.get("summary") or result.get("error"))
         for problem in result.get("problems", []):
             print(f"  - {problem}")
+        _compile_hints(result)
         print(f"Receipt: {project.state / 'receipts' / flow / 'receipt.md'}")
         return 0 if result.get("passed") else 1
     if args.command == "build":
@@ -162,8 +255,9 @@ def _run(args: argparse.Namespace) -> int:
     if args.command == "approve":
         if not sys.stdin.isatty() and not args.unattended:
             raise WorkspaceError(
-                "approval is meant for a person at a terminal (or in the studio). If you are running this from a script "
-                "or an agent on purpose, add --unattended; the version will record that nobody was at the terminal.")
+                "recording a version needs a yes from a person, and this isn't an interactive terminal. If you mean it, "
+                "run `esp approve --unattended` (the version notes that nobody confirmed it at a terminal), or press "
+                "Record a version in the studio.")
         via = "unattended" if args.unattended or not sys.stdin.isatty() else "terminal"
         version = project.approve(note=args.message or "", via=via, include_other=args.include_other)
         print(f"Recorded version {version.number} ({version.commit[:8]}), approved by {version.approved_by} ({via}).")
@@ -309,8 +403,20 @@ def _parser() -> argparse.ArgumentParser:
     parser.add_argument("--project", default=".", help="project folder (default: here, or the nearest parent with espalier.json)")
     sub = parser.add_subparsers(dest="command")
 
-    p = sub.add_parser("init", help="start a project")
+    p = sub.add_parser("new", help="start a new project, optionally from a description in words")
+    p.add_argument("name", help="the project's folder (created)")
+    p.add_argument("describe", nargs="?", help='what it should do, in words: Espalier drafts the design from it')
+    p.add_argument("--flow", default=None, help="name of the first flow (default: the project's name)")
+    p.add_argument("--code", default=None, help="folder the code will live in (default: src)")
+    p = sub.add_parser("import", help="bring in a project built elsewhere: design, markers and harness from its code")
     p.add_argument("dir", nargs="?", default=".")
+    p.add_argument("--entry", help="the function the flow starts at (default: the one the tests use most)")
+    p.add_argument("--flow", help="name of the flow (default: the entry's module)")
+    p.add_argument("--yes", action="store_true", help="write it (without --yes it only shows what it would do)")
+    sub.add_parser("next", help="where the project stands (Research → Design → Build → Compile → Version) and the next step")
+    p = sub.add_parser("init", help="start a project in this folder (for a folder with code, use `esp import`)")
+    p.add_argument("dir", nargs="?", default=".")
+    p.add_argument("--empty", action="store_true", help="start an empty design even if the folder has code")
     p.add_argument("--flow", default="main", help="name of the first flow")
     p.add_argument("--code", default=None, help="folder the code lives in (default: src)")
 
@@ -504,6 +610,12 @@ def _print_arrows(project: Project, flow: str) -> None:
               for a, b in design.edge_order if (a, b) in design.edges]
     alone = [design.labels[n] for n in design.labels if not any(n in e for e in design.edges)]
     print("Flow now: " + "; ".join(arrows + [f"{n} (not connected)" for n in alone]))
+    if alone and len(design.labels) > 1:
+        last = next((b for a, b in reversed(design.edge_order) if (a, b) in design.edges), None) or \
+            next(n for n in design.labels if design.labels[n] not in alone)
+        for n in alone:
+            print(f"  ⚠ “{n}” isn't connected to anything, so it never runs after another step. Join it: "
+                  f"esp connect {last} {next(k for k, v in design.labels.items() if v == n)}")
 
 
 def _mark(change: str) -> str:

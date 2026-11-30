@@ -130,7 +130,8 @@ class _Handler(BaseHTTPRequestHandler):
         body = json.loads(self.rfile.read(length) or b"{}")
         parts = urlparse(self.path).path.strip("/").split("/")
         try:
-            if parts[:1] == ["api"] and parts[1:2] and parts[1] in ("open", "new", "example", "close", "forget"):
+            if parts[:1] == ["api"] and parts[1:2] and parts[1] in ("open", "new", "example", "close", "forget",
+                                                                 "import-preview", "import"):
                 self._json(self._project_action(parts[1], body))
                 return
             p = self.project
@@ -152,6 +153,8 @@ class _Handler(BaseHTTPRequestHandler):
                     result = {}
                 case ["api", "flow", flow, "check"]:
                     result = p.check(flow)
+                case ["api", "scaffold"]:
+                    result = {"written": p.scaffold()}
                 case ["api", "build"]:
                     result = {"build": vars(p.start_build(body.get("mode")))}
                 case ["api", "build", "check"]:
@@ -220,7 +223,20 @@ class _Handler(BaseHTTPRequestHandler):
         if listing.message:  # outside home, or not a folder: the browser started from home instead
             raise WorkspaceError(listing.message)
         folder = Path(listing.path)
+        if action in ("import-preview", "import"):
+            from espalier.importer import analyze, apply, render_preview
+            plan = analyze(folder, entry=body.get("entry") or None, flow=body.get("flow") or None)
+            if action == "import-preview":
+                return {"plan": plan.to_json(), "preview": render_preview(plan)}
+            result = apply(plan)
+            if not result["ok"]:
+                raise WorkspaceError(result["message"])
+            project = self.app.open(folder)
+            threading.Thread(target=lambda: project.check(plan.flow), daemon=True).start()  # first compile, in the background
+            return {"root": str(project.root), "name": project.root.name, "imported": result}
         if action == "open":
+            if not any(is_project(f) for f in [folder, *folder.parents]) and listing.code:
+                return {"importable": True, "path": str(folder)}  # code but no Espalier project: offer to import it
             project = self.app.open(folder)
         elif action == "example":
             project = create_example(folder)
@@ -236,6 +252,15 @@ class _Handler(BaseHTTPRequestHandler):
             project = Project.init(target, flow=str(body.get("flow") or "main"))
             self.app.project = project
             remember(project.root)
+            words = str(body.get("describe") or "").strip()
+            if words:  # what it should do, in words: kept as the first research note, then drafted into the design
+                project.brief_path().parent.mkdir(parents=True, exist_ok=True)
+                project.brief_path().write_text(f"# What it should do\n\n{words}\n")
+                try:
+                    drafted = project.ask(project.flows()[0], f"Draft the first design for this: {words}")
+                    return {"root": str(project.root), "name": project.root.name, "drafted": drafted.get("note") or True}
+                except WorkspaceError as exc:
+                    return {"root": str(project.root), "name": project.root.name, "draft_error": str(exc)}
         return {"root": str(project.root), "name": project.root.name}
 
     def _json(self, data: Any, status: HTTPStatus = HTTPStatus.OK) -> None:

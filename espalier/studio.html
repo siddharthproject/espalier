@@ -22,7 +22,26 @@ code{background:var(--soft);padding:0 4px;border-radius:3px}
 a{color:var(--accent);cursor:pointer;text-decoration:none} a:hover{text-decoration:underline}
 
 /* frame */
-.app{display:grid;grid-template-rows:38px 1fr 24px;height:100vh}
+.app{display:grid;grid-template-rows:38px auto 1fr 24px;height:100vh}
+.journey{display:flex;align-items:center;gap:6px;padding:6px 12px;border-bottom:1px solid var(--line);background:var(--side);font-size:12.5px;flex-wrap:wrap}
+.journey:empty{display:none} body.noproject .journey{display:none}
+.jstep{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:99px;border:1px solid var(--line);color:var(--muted);white-space:nowrap}
+.jstep .d{width:16px;height:16px;border-radius:50%;display:inline-grid;place-items:center;font-size:10px;font-weight:600;border:1px solid var(--line)}
+.jstep.done{color:var(--fg)} .jstep.done .d{background:var(--add);border-color:var(--add);color:#fff}
+.jstep.now{color:var(--fg);border-color:var(--accent);background:var(--bg)} .jstep.now .d{background:var(--accent);border-color:var(--accent);color:var(--accent-fg)}
+.jstep.optional .d{border-style:dashed}
+.jarrow{color:var(--muted)} .jnext{margin-left:auto;display:flex;align-items:center;gap:10px;min-width:0}
+.jnext .why{color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:46vw}
+.doors{display:grid;grid-template-columns:repeat(3,1fr);gap:12px;margin:4px 0 6px} @media (max-width:900px){.doors{grid-template-columns:1fr}}
+.door{border:1px solid var(--line);border-radius:10px;padding:16px;background:var(--side);cursor:pointer;display:grid;gap:6px;align-content:start}
+.door:hover{border-color:var(--accent)} .door .i{font-size:22px} .door b{font-size:15px} .door .small{color:var(--muted)}
+.door:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
+.life{display:grid;grid-template-columns:auto 1fr;gap:6px 12px;font-size:13px;align-items:baseline} .life b{white-space:nowrap}
+.dlgmsg{margin-top:8px;padding:8px 10px;border-radius:6px;background:var(--soft);font-size:12.5px}
+.dlgmsg.bad{background:rgba(192,57,43,.12);color:var(--rem)}
+.dlgfield{display:grid;gap:4px;margin-top:10px} .dlgfield textarea{width:100%;min-height:84px;resize:vertical;font:inherit;padding:8px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--fg)}
+.dlgfield .hint{font-size:12px;color:var(--muted)}
+.preview{max-height:46vh;overflow:auto;font:12px/1.5 ui-monospace,Menlo,monospace;white-space:pre;background:var(--code);border:1px solid var(--line);border-radius:6px;padding:10px;margin-top:8px}
 .top{display:flex;align-items:center;gap:10px;padding:0 10px;border-bottom:1px solid var(--line);background:var(--panel)}
 .top .brand{font-weight:600;white-space:nowrap} .top .proj{color:var(--muted);font-weight:400}
 .cmd{flex:1;max-width:520px;margin:0 auto;display:flex;align-items:center;gap:8px;padding:3px 10px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--muted);cursor:pointer}
@@ -168,6 +187,7 @@ body.noproject .work{grid-template-columns:minmax(0,1fr)} body.noproject .center
     <button id="buildbtn" title="An agent writes code against the design; it is compiled before you approve">▶ Build with agent</button>
     <button class="primary" id="compilebtn" title="Compile the code against the design now (⌘⇧B)">⚙ Compile</button></span>
   </div>
+  <div class="journey" id="journey"></div>
   <div class="work">
     <div class="activity" id="activity">
       <button data-s="design" title="Design (your flows, their boxes and inner layers)">◇</button>
@@ -303,6 +323,7 @@ function renderChrome(){
   const b = S.build, running = ["running","compiling","checking"].includes(b.status), planning = ["running","waiting_for_agent"].includes(S.plan?.status);
   $("buildbtn").disabled = running; $("planbtn").disabled = running || planning; $("compilebtn").disabled = running;
   $("center").classList.toggle("nopanel", !panelOpen);
+  renderJourney();
   renderStatus();
 }
 function renderStatus(){
@@ -673,99 +694,194 @@ const WALKS = [
 ];
 function welcomeHtml(inProject){
   const recent = (S.recent||[]).filter(r=>!inProject || r.path!==S.root);
+  const where = p => { const parts = p.replace(S.home||"\u0000","~").split("/"); parts.pop(); return parts.join("/"); };
   return `<div class="welcome"><div class="wl-head"><div class="wl-logo">🌿</div><div><h1>Espalier</h1>
-      <div style="font-size:17px;margin:2px 0 4px">Design differently. Write code differently. Compile, and know how it behaves.</div>
-      <div class="muted">A design is the source of your program. Code is written against it, box by box, so the compiler can see it. The behavior compiler then verifies, deterministically, that the code does what the design says. If it doesn't, it doesn't compile.</div></div></div>
-    <div class="wl-cols"><div>
-      <h3>Start</h3>
-      <a class="wl-act" data-w="new">＋ New project…</a><a class="wl-act" data-w="open">📂 Open project…</a><a class="wl-act" data-w="example">🌱 Try the example (a checkout flow)</a>
-      ${inProject?`<a class="wl-act" data-w="close">✕ Close ${esc(S.name)}</a>`:""}
-      <h3>Recent</h3>${recent.length ? recent.map(r=>`<div class="wl-recent"><a data-recent="${esc(r.path)}">${esc(r.name)}</a><span class="p" title="${esc(r.path)}">${esc(r.path.replace(S.home||"", "~"))}</span><button class="x" data-forget="${esc(r.path)}" title="Remove from the list">✕</button></div>`).join("")
+      <div style="font-size:17px;margin:2px 0 4px">Say what it should do. Build it. Compile, and know it behaves.</div>
+      <div class="muted">Every project here has a design: the steps it takes and the rules each step keeps. Code is written against it, and compiling verifies that the code does what the design says.</div></div></div>
+    <h3>Start here</h3>
+    <div class="doors">
+      <div class="door" tabindex="0" data-w="new"><span class="i">✏️</span><b>New project</b><span class="small">Say in a few words what it should do. Espalier drafts the steps; you change them until they're right, then build.</span></div>
+      <div class="door" tabindex="0" data-w="import"><span class="i">⤵︎</span><b>Bring in existing code</b><span class="small">A project built elsewhere. Espalier reads the code and writes its design, adds a one-line marker above each function (so each step can be found), and runs your own tests as the cases. Its tests must still pass, or nothing is changed.</span></div>
+      <div class="door" tabindex="0" data-w="open"><span class="i">📂</span><b>Open a project</b><span class="small">One you've used with Espalier before.</span></div>
+    </div>
+    <div class="small muted" style="margin-bottom:6px">Just looking? <a data-w="example">Open the example</a>: a small checkout flow, already designed.${inProject?` · <a data-w="close">Close ${esc(S.name)}</a>`:""}</div>
+    <div class="wl-cols" style="margin-top:18px"><div>
+      <h3>Recent projects</h3>${recent.length ? recent.map(r=>`<div class="wl-recent"><a data-recent="${esc(r.path)}">${esc(r.name)}</a><span class="p" title="${esc(r.path)}">${esc(where(r.path))}</span><button class="x" data-forget="${esc(r.path)}" title="Remove from the list">✕</button></div>`).join("")
         : `<div class="small muted">Projects you open show up here.</div>`}
     </div><div>
-      <h3>A new way to program</h3>
-      <div class="wl-steps">
-        <div class="wl-card"><b>1 · Design differently</b><span class="small">The design is source, not a sketch: flows, boxes, and the rules each box must keep. It goes as many layers down as you need.</span></div>
-        <div class="wl-card"><b>2 · Write code differently</b><span class="small">Code is written against the design. Every box is an annotated unit the compiler can see, whoever writes it: you or an agent.</span></div>
-        <div class="wl-card"><b>3 · Compile</b><span class="small">The behavior compiler runs the code against the design and gives a deterministic verdict, with evidence on every box. What compiles becomes a version.</span></div>
+      <h3>How every project goes</h3>
+      <div class="life">
+        <b>1 · Research</b><span>Explore the problem and take notes. Nothing is designed or built yet, and that's fine. <span class="muted">(optional)</span></span>
+        <b>2 · Design</b><span>Say what it should do in words, or draw the steps. Each step can carry rules ("never refunds more than was paid"). Change it until it's right.</span>
+        <b>3 · Build</b><span>An agent writes the code against the design (or you do). Each step becomes one marked function.</span>
+        <b>4 · Compile</b><span>Espalier runs the code and verifies every step against its rules. Same code, same verdict, every time.</span>
+        <b>5 · Version</b><span>Record what compiles. To change anything later, change the design and go round again.</span>
       </div>
-      <h3>Walkthroughs ${inProject?"":`<span class="small muted" style="text-transform:none;letter-spacing:0">(open a project to start one)</span>`}</h3>
-      <div class="wl-walk">${WALKS.map(([k,t,d])=>`<div class="wl-card ${inProject?"":"off"}" data-walk="${k}"><b>${esc(t)}</b><span class="small muted">${esc(d)}</span></div>`).join("")}</div>
-      <h3>Keyboard</h3>
-      <div class="wl-keys"><kbd>⌘K</kbd><span>go to any box, file, test or command, or describe a change</span><kbd>⌘⇧B</kbd><span>compile</span><kbd>⌘J</kbd><span>bottom panel (problems, session, output)</span>
-        <kbd>⌘B</kbd><span>side bar</span><kbd>← → ↑ ↓</kbd><span>move between boxes</span><kbd>Enter</kbd><span>open a box's inner layer</span><kbd>g · e</kbd><span>a box's code · its evidence</span></div>
+      <div class="small muted" style="margin-top:10px">Inside a project, the bar at the top always shows where you are and the one thing to do next.</div>
     </div></div>
     <div style="margin-top:26px" class="small muted"><label><input type="checkbox" id="wlshow" ${store.get("welcome.show", true)?"checked":""}> Show this when a project opens</label></div></div>`;
 }
 function wireWelcome(el, inProject){
-  el.querySelectorAll("[data-w]").forEach(a=>a.onclick=()=>{ const w = a.dataset.w; if(w==="close") closeProject(); else openDialog(w); });
+  el.querySelectorAll("[data-w]").forEach(a=>{ const go = ()=>{ const w = a.dataset.w; if(w==="close") closeProject(); else openDialog(w); };
+    a.onclick = go; a.onkeydown = e=>{ if(e.key==="Enter"||e.key===" "){ e.preventDefault(); go(); } }; });
   el.querySelectorAll("[data-recent]").forEach(a=>a.onclick=()=>projectAction("open", {path:a.dataset.recent}));
   el.querySelectorAll("[data-forget]").forEach(b=>b.onclick=()=>act(()=>api("/api/forget",{path:b.dataset.forget})));
   if($("wlshow")) $("wlshow").onchange = e => store.set("welcome.show", e.target.checked);
-  if(!inProject) return;
-  el.querySelectorAll("[data-walk]").forEach(c=>c.onclick=()=>walk(c.dataset.walk));
 }
 function walk(k){
   const first = S.flows[0]?.name;
-  if(k==="design"){ if(first) openDesign(first); else $("newflow")?.click(); toast("Click a box to see and change it; add a step or a rule in the inspector on the right.", 7000); }
-  else if(k==="code"){ const d = first && D(first), st = d?.steps[0]; if(st){ openDesign(first, st.id); setTimeout(()=>goToCode(first, st.id), 200); }
-    toast("Every box is one unit of code marked @node(\"flow.box\"). From a box: g opens its code. From code: the ◇ in the margin opens its box.", 10000); }
+  if(k==="design"){ if(first) openDesign(first); }
   else if(k==="compile"){ compileAll(); }
-  else if(k==="origin"){ lens.origin = true; store.set("lens", lens); if(first) openDesign(first); toast("Border colour shows who decided: blue you, green the agent, amber an agent guess. Double-click a thick box to open its inner layer.", 9000); }
-  else if(k==="build"){ showPanel("session"); toast("Pick the agent next to ▶ Build at the top, then press it. The Session panel shows the agent at work.", 8000); }
-  else if(k==="tests"){ side = "tests"; store.set("side", side); render(); toast("＋ writes a new test; ▶ runs them. Explorations end with “Then show what happens”.", 8000); }
-  else if(k==="agent"){ navigator.clipboard?.writeText("esp setup"); toast("Run `esp setup` in this project (copied). Restart Claude Code there: it gets the guard, a compile before it may stop, and the Espalier tools.", 10000); }
   else if(k==="versions"){ side = "versions"; store.set("side", side); render(); }
+}
+// ---- the lifecycle bar: where the project stands, and the one next step ----------------------
+function renderJourney(){
+  const L = S && !S.welcome && S.lifecycle; const el = $("journey");
+  if(!L){ el.innerHTML = ""; return; }
+  const n = L.next, marks = {done:"✓", now:"", later:"", optional:""};
+  el.innerHTML = L.stages.map((st,i)=>`<span class="jstep ${st.state}" title="${esc(st.summary)}"><span class="d">${marks[st.state] || (i+1)}</span>${esc(st.title)}</span>`).join('<span class="jarrow">→</span>')
+    + `<span class="jnext"><span class="why" title="${esc(n.why)}">${esc(n.why)}</span>${n.action==="build"?`<a id="jself" title="One function per step, ready to fill in">or write it yourself</a>`:""}<button class="primary" id="jgo">${esc(n.label)}</button></span>`;
+  $("jgo").onclick = ()=>journeyAction(n);
+  if($("jself")) $("jself").onclick = ()=>journeyAction({action:"scaffold"});
+}
+function journeyAction(n){
+  const flow = S.flows[0]?.name;
+  if(n.action==="describe") return openDescribe(flow);
+  if(n.action==="questions"){ side = "questions"; store.set("side", side); return render(); }
+  if(n.action==="build") return startBuild();
+  if(n.action==="compile") return compileAll();
+  if(n.action==="approve") return openApprove();
+  if(n.action==="watch") return showPanel("session");
+  if(n.action==="files"){ side = "files"; store.set("side", side); render(); const f = (n.cli||"").match(/^edit (\S+)/); if(f && typeof openFile==="function") openFile(f[1]); return; }
+  if(n.action==="draw"){ if(flow) openDesign(flow); setTimeout(()=>{ const f = $("nlabel"); if(f){ f.focus(); f.placeholder = "Name the first thing it does, e.g. Add up the bill"; } }, 150);
+    return toast("Add steps in the panel on the right: type a name and press Add. Each step can get rules.", 8000); }
+  if(n.action==="scaffold") return act(()=>api("/api/scaffold", {}), r=>{ const files = (r.written||[]).filter(w=>!w.startsWith("code stub")).length;
+    const stubs = (r.written||[]).filter(w=>w.startsWith("code stub")).length;
+    setTimeout(()=>{ side = "files"; store.set("side", side); render(); }, 50);
+    return stubs ? `Wrote ${stubs} function stub${stubs===1?"":"s"} in ${S.config.code}/ (one per step) and the checks to fill in. Fill them in, then Compile.` : (r.written||[]).join("; ") || "Every step already has code."; });
+}
+function openDescribe(flow){
+  const empty = !(D(flow)?.steps||[]).length;
+  $("dlgtitle").textContent = empty ? "Describe what it should do" : "Describe a change";
+  $("dlgbody").innerHTML = `<div class="dlgfield"><textarea id="descin" placeholder="${empty ? "e.g. Take a refund request. Reject it if the order is unknown, not theirs, or cancelled. Send big or old ones to review. Otherwise pay it back through the gateway, retrying once if it times out." : "e.g. Also reject refunds for gift cards."}"></textarea>
+    <span class="hint">Espalier drafts ${empty ? "the steps and their rules" : "the change to the design"} from this. You see the result before anything is built, and you can change any of it.</span></div><div id="descmsg"></div>`;
+  $("dlgfoot").innerHTML = `<span class="small muted grow">Needs Claude Code signed in (run <code>claude</code> in a terminal once). No model? Close this and add the steps yourself.</span><button id="dlgcancel">Cancel</button><button class="primary" id="dlgok">Draft the design</button>`;
+  $("dlg").classList.add("on"); $("descin").focus();
+  $("dlgcancel").onclick = closeDialog;
+  $("dlgok").onclick = async ()=>{ const words = $("descin").value.trim(); if(!words) return;
+    $("dlgok").disabled = true; $("descmsg").innerHTML = `<div class="dlgmsg">Drafting… this takes 10–40 seconds.</div>`;
+    try{ const r = await api(`/api/flow/${flow}/ask`, {instruction: empty ? `Draft the first design for this: ${words}` : words});
+      closeDialog(); lastState = ""; await load(true); openDesign(flow);
+      toast(r.new?.length ? `Drafted: ${r.new.slice(0,4).join("; ")}${r.new.length>4?"…":""}` : "The design didn't change.", 8000); }
+    catch(e){ $("dlgok").disabled = false;
+      $("descmsg").innerHTML = `<div class="dlgmsg bad">Couldn't draft it: ${esc(e.message)}<br>You can add the steps yourself: click the design, then type a step's name under “Add a step” in the panel on the right.</div>`; } };
+}
+function openApprove(){
+  $("dlgtitle").textContent = "Record a version";
+  $("dlgbody").innerHTML = `<div class="dlgfield"><input id="apnote" placeholder="What this version is (optional)"><span class="hint">Records the design and code as they are now (a git commit), so you can come back to it.</span></div><div id="apmsg"></div>`;
+  $("dlgfoot").innerHTML = `<span class="grow"></span><button id="dlgcancel">Cancel</button><button class="primary" id="dlgok">Record version</button>`;
+  $("dlg").classList.add("on");
+  $("dlgcancel").onclick = closeDialog;
+  $("dlgok").onclick = async ()=>{ try{ const r = await api("/api/approve", {note:$("apnote").value}); closeDialog(); lastState=""; await load(true); toast(`Recorded version ${r.version}`); }
+    catch(e){ $("apmsg").innerHTML = `<div class="dlgmsg bad">${esc(e.message)}</div>`; } };
 }
 function closeProject(){ projectAction("close", {}); }
 async function projectAction(action, body){
-  try{ const r = await api("/api/"+action, body); closeDialog(); lastState = ""; S = null; await load(true);
-    if(r.name) toast(action==="close" ? "Project closed" : `Opened ${r.name}`); }
-  catch(e){ toast(e.message, 8000); }
+  try{ const r = await api("/api/"+action, body);
+    if(r.importable){ return openDialog("import", r.path, "This folder has code but isn't an Espalier project yet. Bring it in:"); }
+    closeDialog(); lastState = ""; S = null; await load(true);
+    if((r.imported || r.drafted || r.draft_error || action==="new") && S && !S.welcome && S.flows[0]){  // land on the design, not the welcome page
+      tabs = tabs.filter(t=>t.kind!=="welcome"); openDesign(S.flows[0].name); }
+    if(r.imported) toast(`Imported ${r.name}: ${r.imported.tests_after || "tests"} still pass. Compiling…`, 9000);
+    else if(r.draft_error) toast(`Created ${r.name}, but couldn't draft the design from your words (${r.draft_error}). Use “Describe what it should do” at the top, or draw the steps.`, 14000);
+    else if(r.drafted) toast(`Created ${r.name} and drafted the design from your words. Look it over, change anything, then Build.`, 10000);
+    else if(r.name) toast(action==="close" ? "Project closed" : `Opened ${r.name}`); }
+  catch(e){ if($("dlg").classList.contains("on") && $("dlgerr")) $("dlgerr").innerHTML = `<div class="dlgmsg bad">${esc(e.message)}</div>`; else toast(e.message, 9000); }
 }
 let dlg = {mode:"open", path:"", listing:null, picked:null};
-async function openDialog(mode){
+async function openDialog(mode, path, note){
   $("projmenu").classList.remove("on");
-  dlg = {mode, path: S?.welcome ? (S.home||"") : (S?.root ? S.root.split("/").slice(0,-1).join("/") : ""), listing:null, picked:null};
-  $("dlgtitle").textContent = {open:"Open project", new:"New project", example:"Try the example: choose where to put it"}[mode];
+  dlg = {mode, note: note||"", path: path || (S?.welcome ? (S.home||"") : (S?.root ? S.root.split("/").slice(0,-1).join("/") : "")), listing:null, preview:null,
+         name: dlg.name||"", describe: dlg.describe||""};
+  $("dlgtitle").textContent = {open:"Open a project", new:"New project", import:"Bring in existing code", example:"Open the example: choose where to put it"}[mode];
   $("dlg").classList.add("on"); await browseTo(dlg.path);
 }
 function closeDialog(){ $("dlg").classList.remove("on"); }
 async function browseTo(path){
   try{ dlg.listing = await get("/api/browse?path="+encodeURIComponent(path||"")); }catch(e){ toast(e.message); return; }
-  dlg.path = dlg.listing.path; dlg.picked = null; renderDialog();
+  dlg.path = dlg.listing.path; dlg.preview = null; renderDialog();
 }
+const tilde = p => p.replace(S.home||"\u0000","~");
 function renderDialog(){
   const L = dlg.listing, m = dlg.mode;
-  $("dlgbody").innerHTML = `<div class="row"><button data-b="home" title="Home folder">⌂</button><button data-b="up" ${L.parent?"":"disabled"} title="Up">↑</button>
-      <input id="dlgpath" class="grow mono" value="${esc(L.path.replace(S.home||"\u0000","~"))}"><button data-b="go">Go</button></div>
+  if(m==="import" && dlg.preview) return renderImportPreview();
+  keepNewFields();
+  const top = m==="new" ? `<div class="dlgfield"><b>Name</b><input id="dlgname" placeholder="e.g. refund-service" value="${esc(dlg.name)}"></div>
+      <div class="dlgfield"><b>What should it do?</b> <textarea id="dlgdesc" placeholder="e.g. Take a refund request and decide: reject it, send it to review, or pay it back through the payment gateway.">${esc(dlg.describe)}</textarea>
+        <span class="hint">Optional. Espalier drafts the first design from this, and keeps it as your first research note. Nothing is built until you press Build.</span></div>
+      <div class="dlgfield"><b>Where</b></div>`
+    : m==="import" ? `<div class="small" style="margin-bottom:8px">${esc(dlg.note || "Go to the folder that holds the project (its code and tests), then press Preview. Nothing is written until you confirm.")}</div>` : "";
+  $("dlgbody").innerHTML = top + `<div class="row"><button data-b="home" title="Home folder">⌂</button><button data-b="up" ${L.parent?"":"disabled"} title="Up">↑</button>
+      <input id="dlgpath" class="grow mono" value="${esc(tilde(L.path))}"><button data-b="go">Go</button></div>
     ${L.message?`<div class="small s-warn" style="margin-top:6px">${esc(L.message)}</div>`:""}
-    <div class="dlglist">${L.project?`<div class="small" style="padding:6px 10px;color:var(--add)">This folder is an Espalier project.</div>`:""}
-      ${L.folders.map((f,i)=>`<div class="dlgitem" data-i="${i}" title="Open the folder">📁 ${esc(f.name)}${f.project?`<span class="tag">Espalier project</span>${m==="open"?`<button class="primary" data-openi="${i}" style="padding:1px 9px">Open</button>`:""}`:""}</div>`).join("") || `<div class="small muted" style="padding:10px">No folders here.</div>`}</div>
-    ${m==="new"?`<div class="row" style="margin-top:10px"><span class="small" style="width:90px">Name</span><input id="dlgname" class="grow" placeholder="e.g. checkout-service" value="${esc(dlg.name||"")}"></div>
-      <div class="row" style="margin-top:6px"><span class="small" style="width:90px">First flow</span><input id="dlgflow" class="grow" placeholder="e.g. checkout" value="${esc(dlg.flow||"")}"></div>
-      <label class="small" style="display:block;margin-top:6px"><input type="checkbox" id="dlgexisting"> Start the project in the selected folder itself (it already has code)</label>`:""}`;
-  const where = L.path, here = L.path.split("/").pop();
-  const label = m==="open" ? (L.project ? `Open ${esc(here)}` : "Open") : m==="new" ? "Create project" : "Create the example here";
-  const disabled = m==="open" && !L.project;
-  $("dlgfoot").innerHTML = `<span class="small muted grow">${m==="open" ? (disabled ? "Go into a folder, or press Open next to an Espalier project." : "") : `In ${esc(where.replace(S.home||"\u0000","~"))}`}</span><button id="dlgcancel">Cancel</button><button class="primary" id="dlgok" ${disabled?"disabled":""}>${label}</button>`;
+    <div class="dlglist">${L.project?`<div class="small" style="padding:6px 10px;color:var(--add)">This folder is an Espalier project.</div>`:
+        L.code?`<div class="small" style="padding:6px 10px;color:var(--chg)">This folder has code${m==="import"?"":" but isn't an Espalier project"}.</div>`:""}
+      ${L.folders.map((f,i)=>`<div class="dlgitem" data-i="${i}" title="Go into this folder">📁 ${esc(f.name)}${f.project?`<span class="tag">Espalier project</span>${m==="open"?`<button class="primary" data-openi="${i}" style="padding:1px 9px">Open</button>`:""}`:""}</div>`).join("") || `<div class="small muted" style="padding:10px">No folders here.</div>`}</div>
+    <div id="dlgerr"></div>`;
+  const here = L.path.split("/").pop(), name = (dlg.name||"").trim().toLowerCase().replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"");
+  let label = "Open", hint = "", disabled = false, extra = "";
+  if(m==="open"){ disabled = !L.project; label = L.project ? `Open ${here}` : "Open";
+    hint = L.project ? "" : L.code ? "" : "Go into a project folder (marked “Espalier project”), or press Open next to one.";
+    if(!L.project && L.code) extra = `<button id="dlgimp">Bring in this code…</button>`; }
+  else if(m==="new"){ label = "Create project"; disabled = !name; hint = name ? `Will create ${tilde(L.path)}/${name}` : "Give it a name"; }
+  else if(m==="import"){ label = "Preview"; disabled = L.project || !L.code;
+    hint = L.project ? "This is already an Espalier project: open it instead." : L.code ? `Read the code in ${here}` : "No Python code in this folder: go into the project's folder."; }
+  else { label = "Create the example here"; hint = `In ${tilde(L.path)}`; }
+  $("dlgfoot").innerHTML = `<span class="small muted grow">${esc(hint)}</span>${extra}<button id="dlgcancel">Cancel</button><button class="primary" id="dlgok" ${disabled?"disabled":""}>${esc(label)}</button>`;
   $("dlgbody").querySelectorAll("[data-b]").forEach(b=>b.onclick=()=>{ const k=b.dataset.b;
     if(k==="home") browseTo(""); else if(k==="up") browseTo(L.parent); else browseTo($("dlgpath").value.replace(/^~/, S.home||"~")); });
   $("dlgpath").onkeydown = e => { if(e.key==="Enter") browseTo($("dlgpath").value.replace(/^~/, S.home||"~")); };
   $("dlgbody").querySelectorAll(".dlgitem").forEach(el=>{ const f = L.folders[+el.dataset.i];
-    el.onclick = e => { if(e.target.dataset.openi!==undefined){ projectAction("open", {path:f.path}); return; } keepNewFields(); browseTo(f.path); }; });
+    el.onclick = e => { if(e.target.dataset.openi!==undefined){ projectAction("open", {path:f.path}); return; } browseTo(f.path); }; });
+  if($("dlgname")) $("dlgname").oninput = ()=>{ keepNewFields(); const n = dlg.name.trim().toLowerCase().replace(/[^a-z0-9]+/g,"-").replace(/^-|-$/g,"");
+    $("dlgok").disabled = !n; $("dlgfoot").querySelector(".grow").textContent = n ? `Will create ${tilde(L.path)}/${n}` : "Give it a name"; };
+  if($("dlgimp")) $("dlgimp").onclick = ()=>{ dlg.mode = "import"; $("dlgtitle").textContent = "Bring in existing code"; renderDialog(); };
   $("dlgcancel").onclick = closeDialog;
-  $("dlgok").onclick = ()=>{
-    if(m==="open") return projectAction("open", {path: where});
-    if(m==="example") return projectAction("example", {path: where});
-    keepNewFields(); const existing = $("dlgexisting").checked;
-    if(!existing && !dlg.name?.trim()) return toast("Give the project a name (it becomes a folder)");
-    projectAction("new", {path: where, name: existing ? "" : dlg.name, flow: dlg.flow || dlg.name || "main", existing}); };
+  $("dlgok").onclick = async ()=>{
+    if(m==="open") return projectAction("open", {path: L.path});
+    if(m==="example") return projectAction("example", {path: L.path});
+    if(m==="import"){ $("dlgok").disabled = true; $("dlgerr").innerHTML = `<div class="dlgmsg">Reading the code…</div>`;
+      try{ dlg.preview = await api("/api/import-preview", {path: L.path}); renderImportPreview(); }
+      catch(e){ $("dlgerr").innerHTML = `<div class="dlgmsg bad">${esc(e.message)}</div>`; $("dlgok").disabled = false; } return; }
+    keepNewFields();
+    $("dlgok").disabled = true;
+    if(dlg.describe.trim()) $("dlgerr").innerHTML = `<div class="dlgmsg">Creating the project and drafting the design from your words… (10–40 s)</div>`;
+    projectAction("new", {path: L.path, name: dlg.name, flow: dlg.name, describe: dlg.describe}); };
 }
-function keepNewFields(){ if($("dlgname")){ dlg.name = $("dlgname").value; dlg.flow = $("dlgflow").value; } }
+function renderImportPreview(){
+  const P = dlg.preview.plan, L = dlg.listing;
+  const boxes = P.boxes.length, files = new Set(P.markers.map(m=>m.file)).size;
+  $("dlgbody").innerHTML = P.entry ? `<div class="small">Espalier read <b>${esc(L.path.split("/").pop())}</b> and will:</div>
+    <ul class="small" style="margin:6px 0 0 18px;padding:0;line-height:1.7">
+      <li>write a design: the flow <b>${esc(P.flow)}</b> starting at <code>${esc(P.entry.split("::")[1])}</code>, with ${boxes} step${boxes===1?"":"s"} found in the code</li>
+      <li>add ${P.markers.length} marker line${P.markers.length===1?"":"s"} (<code>@node(...)</code>) in ${files} file${files===1?"":"s"}, one above each function; originals are backed up</li>
+      <li>use your ${P.tests.length} test file${P.tests.length===1?"":"s"} as the cases the compiler runs${P.tests.length?"":" (none found: you'll write a harness)"}</li>
+      <li>run your tests before and after: if anything changes, the markers come out again and nothing is written</li></ul>
+    ${P.entry_candidates.length>1?`<div class="row" style="margin-top:8px"><span class="small">Start the flow at</span><select id="impentry" class="grow">${P.entry_candidates.map(c=>`<option value="${esc(c.key)}" ${c.key===P.entry?"selected":""}>${esc(c.function)} — reaches ${c.reaches}, used ${c.called_by_tests}× in tests</option>`).join("")}</select></div>`:""}
+    <details style="margin-top:8px"><summary class="small">Show exactly what it will write</summary><div class="preview">${esc(dlg.preview.preview)}</div></details>
+    ${P.todo.length?`<div class="dlgmsg" style="margin-top:8px"><b>Left for you afterwards</b> (it compiles without them):<br>${P.todo.map(esc).join("<br>")}</div>`:""}
+    <div id="dlgerr"></div>` : `<div class="dlgmsg bad">${esc(P.notes.join(" ") || "Nothing to import here.")}</div><div id="dlgerr"></div>`;
+  $("dlgfoot").innerHTML = `<button id="dlgback">← Back</button><span class="grow"></span><button id="dlgcancel">Cancel</button><button class="primary" id="dlgok" ${P.entry?"":"disabled"}>Import ${esc(L.path.split("/").pop())}</button>`;
+  $("dlgback").onclick = ()=>{ dlg.preview = null; renderDialog(); };
+  $("dlgcancel").onclick = closeDialog;
+  if($("impentry")) $("impentry").onchange = async e=>{ dlg.preview = await api("/api/import-preview", {path: L.path, entry: e.target.value}); renderImportPreview(); };
+  $("dlgok").onclick = ()=>{ $("dlgok").disabled = true; $("dlgerr").innerHTML = `<div class="dlgmsg">Importing: running your tests, adding markers, running them again…</div>`;
+    projectAction("import", {path: L.path, entry: $("impentry")?.value || P.entry}); };
+}
+function keepNewFields(){ if($("dlgname")){ dlg.name = $("dlgname").value; } if($("dlgdesc")){ dlg.describe = $("dlgdesc").value; } }
 function renderProjMenu(){
   const m = $("projmenu");
-  m.innerHTML = `<div data-m="welcome">🌿 Welcome</div><hr><div data-m="open">📂 Open project…</div><div data-m="new">＋ New project…</div><div data-m="example">🌱 Try the example…</div>
+  m.innerHTML = `<div data-m="welcome">🌿 Welcome</div><hr><div data-m="new">✏️ New project…</div><div data-m="import">⤵︎ Bring in existing code…</div><div data-m="open">📂 Open a project…</div>
     ${(S.recent||[]).filter(r=>r.path!==S.root).slice(0,5).map(r=>`<div data-r="${esc(r.path)}" title="${esc(r.path)}">↻ ${esc(r.name)}</div>`).join("")}
     ${S.welcome?"":`<hr><div data-m="close">✕ Close project</div>`}`;
   m.querySelectorAll("[data-m]").forEach(d=>d.onclick=()=>{ m.classList.remove("on"); const k = d.dataset.m;

@@ -240,6 +240,11 @@ class Project:
     def edit(self, flow: str, op: str, **args: Any) -> list[str]:
         """Apply one compose operation to the draft. Returns the draft's changes."""
         design = self.draft(flow)
+        by_label = {label.strip().lower(): local for local, label in design.labels.items()}
+        for key in ("step", "from_", "to", "after", "before"):
+            value = args.get(key)
+            if isinstance(value, str) and value not in design.labels and value.strip().lower() in by_label:
+                args[key] = by_label[value.strip().lower()]  # "Add tip" works as well as add_tip
         note = _apply(design, op, args)
         self.save_draft(flow, render_mermaid(design), note=note)
         self.last_edit_note = note
@@ -290,8 +295,21 @@ class Project:
         except subprocess.TimeoutExpired as exc:
             raise WorkspaceError("the model took longer than 3 minutes") from exc
         if done.returncode != 0:
+            self._model_status(False, done.stderr + done.stdout)
             raise WorkspaceError(_agent_failure(done.returncode, done.stderr + done.stdout))
+        self._model_status(True)
         return done.stdout
+
+    def _model_status(self, ok: bool, why: str = "") -> None:
+        try:
+            (self.state / "model.json").write_text(json.dumps({"ok": ok, "why": why.strip()[-300:], "at": _now()}))
+        except OSError:
+            pass
+
+    def model_ok(self) -> bool | None:
+        """Whether the last call to a model worked: None if none was tried yet."""
+        path = self.state / "model.json"
+        return json.loads(path.read_text()).get("ok") if path.exists() else None
 
     def scaffold(self) -> list[str]:
         """Add a failing stub to the rules file for every design rule without a definition, and a harness
@@ -577,6 +595,106 @@ class Project:
         with (self.state / "build" / "log.txt").open("a") as fh:
             fh.write(text.rstrip("\n") + "\n")
 
+    # --- the lifecycle: where the project stands, and the one next step -------------
+
+    def brief_path(self) -> Path:
+        return self.root / str(self.config.get("notes") or "notes") / "brief.md"
+
+    def lifecycle(self) -> dict[str, Any]:
+        """Research → Design → Build → Compile → Version, each done / now / later, and the single next step.
+
+        Everything here is read from the project as it is; nothing is stored. The studio's stage bar and
+        `esp next` both show this, so a person always knows where they are and what to do."""
+        from espalier.checks import check_coverage
+        notes = self.root / str(self.config.get("notes") or "notes")
+        has_notes = notes.is_dir() and any(notes.rglob("*.md"))
+        flows = self.flows()
+        drafts = {}
+        for f in flows:
+            try:
+                drafts[f] = self.draft(f)
+            except (DesignError, WorkspaceError):
+                pass
+        steps = sum(len(d.labels) for d in drafts.values())
+        questions = len(self._safe(self.questions, []))
+        code_root = self.root / self.config["code"]
+        missing = []
+        for f, d in drafts.items():
+            if d.labels and code_root.exists():
+                missing += check_coverage(d, code_root, ()).missing
+            elif d.labels:
+                missing += d.node_ids
+        checks = {f: self.last_check(f) for f in flows}
+        compiled = bool(flows) and all((c or {}).get("passed") for c in checks.values())
+        stale = [f for f in flows if checks.get(f) and (self.state / "receipts" / f / "cache.json").exists()
+                 and json.loads((self.state / "receipts" / f / "cache.json").read_text()).get("key") != self.inputs_key(f)]
+        versions = self.versions()
+        pending = self._safe(self.pending, {})
+        changed = [f for f in self._safe(self._changed_files, []) if not f.startswith((STATE_DIR, "notes/"))] if versions else []
+        build = self.build_state().status
+        first = flows[0] if flows else "main"
+
+        def stage(key, title, state, summary):
+            return {"key": key, "title": title, "state": state, "summary": summary}
+
+        stages = [
+            stage("research", "Research", "done" if has_notes else "optional",
+                  f"notes in {notes.relative_to(self.root)}/" if has_notes else "optional: explore and take notes first"),
+            stage("design", "Design", "done" if steps and not questions else "now" if not steps or questions else "later",
+                  f"{steps} step(s) in {len(drafts)} flow(s)" + (f", {questions} question(s) for you" if questions else "")
+                  if steps else "describe what it should do, or draw it"),
+            stage("build", "Build", "done" if steps and not missing else "later",
+                  "every step has code" if steps and not missing else f"{len(missing)} step(s) have no code yet" if steps else "after the design"),
+            stage("compile", "Compile", "done" if compiled and not stale else "later",
+                  "compiles" if compiled and not stale else "out of date: something changed" if stale else
+                  "doesn't compile yet" if any(checks.values()) else "not compiled yet"),
+            stage("version", "Version", "done" if versions and not pending and not changed else "later",
+                  f"v{versions[-1].number} recorded" + (f"; {sum(len(c) for c in pending.values()) + len(changed)} change(s) since"
+                                                         if pending or changed else "")
+                  if versions else "no version yet"),
+        ]
+
+        def nxt(key, label, why, action, cli):
+            return {"stage": key, "label": label, "why": why, "action": action, "cli": cli}
+
+        no_model = self.model_ok() is False
+        if build in ("running", "compiling", "checking"):
+            step = nxt("build", "Wait for the build", "an agent is building; it compiles before it stops", "watch", "esp status")
+        elif not steps and no_model:
+            step = nxt("design", "Add the first step",
+                       "no model is signed in (run `claude` once to sign in), so add the steps yourself", "draw",
+                       'esp add-step "the first thing it does"')
+        elif not steps:
+            step = nxt("design", "Describe what it should do",
+                       "the design is empty: say in words what it should do and Espalier drafts the steps (or draw them)",
+                       "describe", f'esp ask "what it should do" --flow {first}')
+        elif questions:
+            step = nxt("design", "Answer the design's questions", f"{questions} decision(s) are waiting for you", "questions", "esp questions")
+        elif steps and not missing and (stubs := self._unwritten_stubs()):
+            step = nxt("build", "Fill in the code", f"{len(stubs)} stub(s) still say “not written yet”, starting in {stubs[0]}: "
+                       "write what each step must do, then compile", "files", f"edit {stubs[0]}, then: esp compile")
+        elif missing and (no_model or build == "waiting_for_agent"):
+            step = nxt("build", "Write the code",
+                       "`esp scaffold` writes one function per step; fill them in, then compile "
+                       "(or give .espalier/build/brief.md to your coding agent)", "scaffold", "esp scaffold")
+        elif missing:
+            step = nxt("build", "Build it", f"{len(missing)} step(s) have no code yet: an agent writes them against the "
+                       "design (or write them yourself from `esp scaffold`)", "build", "esp build   (or: esp scaffold, and write it yourself)")
+        elif not compiled or stale:
+            step = nxt("compile", "Compile", "make sure the code does what the design says", "compile", "esp compile")
+        elif pending or not versions or changed:
+            step = nxt("version", "Record a version", "it compiles: record this state so you can come back to it", "approve",
+                       "esp approve")
+        else:
+            step = nxt("done", "Change something", "everything is built, compiled and recorded. Edit the code or the "
+                       "design, then run `esp` again: it says when to compile and record",
+                       "describe" if self.model_ok() else "draw",
+                       'esp ask "the change"   (or edit a file)' if self.model_ok() else 'edit a file, or: esp add-step "..."')
+        for s in stages:
+            if s["key"] == step["stage"]:
+                s["state"] = "now"
+        return {"stages": stages, "next": step}
+
     def pending(self) -> dict[str, list[str]]:
         """Designs (flows and inner layers) whose draft differs from what was built, with their changes."""
         latest = self.latest_version()
@@ -697,8 +815,22 @@ class Project:
         """
         state = self.build_state()
         if state.status != "ready":
-            raise WorkspaceError("there is no compiled build waiting for approval (build, then compile)")
-        if self._changed_files() != state.files:
+            # no agent build is waiting, but code you wrote or imported may compile: that can be recorded too
+            fresh = [f for f in self.flows() if (self.last_check(f) or {}).get("passed") and self._compiled_current(f)]
+            if not self.flows() or len(fresh) != len(self.flows()):
+                raise WorkspaceError("nothing compiled to record yet: compile first (and fix what it reports)")
+            files = self._changed_files()
+            if not files:
+                raise WorkspaceError("nothing changed since the last version")
+            leaks = {f: why for f in files if (why := _secret_reason(self.root / f, f))}
+            if leaks:
+                raise WorkspaceError("these files look like they contain secrets and would be committed: "
+                                     + "; ".join(f"{f} ({why})" for f, why in leaks.items())
+                                     + ". Remove the secret or add the file to .gitignore, then record again.")
+            first = not self._has_commits()  # a project's first version holds the whole project as it is
+            state.files = files
+            state.review = {} if first else self._review(files, [])
+        elif self._changed_files() != state.files:
             raise WorkspaceError("files changed after it compiled; compile again before approving")
         others = state.review.get("other_files", [])
         if others and not include_other:
@@ -711,11 +843,26 @@ class Project:
         if stale:
             raise WorkspaceError(f"the latest compile of {', '.join(stale)} did not compile; compile again")
         summary = [f"{flow}: {c}" for flow, changes in self.pending().items() for c in changes]  # what really changed
+        if not summary:  # a change to the code alone: say which files, so the version isn't a blank
+            summary = [f"code changed: {f}" for f in state.files if not f.startswith((STATE_DIR,))][:12]
         version = self.record_version(summary or ["(no design changes)"], results, files=state.files,
                                       approved_by=approver or self._git_user(), note=note, via=via, attempts=state.attempts)
         self._log(f"[{_now()}] approved by {version.approved_by} via {via}; recorded version {version.number} ({version.commit[:8]})")
         self._set_build(status="passed", version=version.number, message=f"Recorded version {version.number}.")
         return version
+
+    def _unwritten_stubs(self) -> list[str]:
+        """Code files that still hold a stub from `esp scaffold` (it raises NotImplementedError until written)."""
+        code = self.root / self.config["code"]
+        if not code.exists():
+            return []
+        return sorted(str(p.relative_to(self.root)) for p in code.rglob("*.py")
+                      if "__pycache__" not in p.parts and "raise NotImplementedError(" in p.read_text())
+
+    def _compiled_current(self, flow: str) -> bool:
+        """The last compile of this flow saw exactly what is on disk now."""
+        cache = self.state / "receipts" / flow / "cache.json"
+        return cache.exists() and json.loads(cache.read_text()).get("key") == self.inputs_key(flow)
 
     def reject(self) -> BuildState:
         """Leave the agent's changes in place but do not record them; the build goes back to failed."""
@@ -748,6 +895,8 @@ class Project:
                              python=self.config.get("python") or sys.executable, agent_args=self.config.get("agent_args") or {},
                              model=self.config.get("agent_model") or "", log_path=str(self.state / "build" / "log.txt"))
         except AgentError as exc:
+            if any(w in str(exc).lower() for w in ("authenticate", "login", "log in", "not found", "no such file")):
+                self._model_status(False, str(exc))
             raise WorkspaceError(_agent_failure(agent, str(exc))) from exc
 
     def write_brief(self, problems: str | None) -> Path:
@@ -1567,6 +1716,7 @@ class Project:
             "build": asdict(self.build_state()), "log": self.build_log(80),
             "questions": self._safe(self.questions, []), "plan": self.plan_state(), "plan_modes": PLAN_MODES,
             "tests": self._safe(self.tests, []), "builtin_steps": BUILTIN_PHRASES,
+            "lifecycle": self._safe(self.lifecycle, None),
         }
 
     @staticmethod
@@ -1918,10 +2068,8 @@ def _agent_failure(agent: str | int, output: str) -> str:
     name = _AGENT_NAMES.get(str(agent), "The model") if isinstance(agent, str) else "Claude Code"
     lowered = output.lower()
     if "authenticate" in lowered or "login" in lowered or "log in" in lowered:
-        return (f"{name} is not signed in for headless use (it said: {output.strip().splitlines()[-1][:160]}). "
-                "Sign it in from a terminal, or use hand-off (`esp build --handoff`, or 'hand off to my agent' in the "
-                "studio; `esp setup` gives your agent the guard and the Espalier tools). To edit the design without a "
-                "model, use the compose tools (`esp add-step`, `esp rule`, …).")
+        return (f"{name} isn't signed in. To use it, run `claude` once in a terminal and log in, then try again. "
+                "Or go on without it: add the steps yourself, and write the code from `esp scaffold`'s stubs.")
     if isinstance(agent, int):
         return f"Claude Code exited with code {agent}: {output.strip()[-400:]}"
     return f"{output.strip()[-600:]}"

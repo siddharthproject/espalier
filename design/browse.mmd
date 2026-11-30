@@ -3,6 +3,7 @@
 %% rule: never lists files, only folders
 %% rule: never lists hidden folders
 %% rule: marks a folder as a project only when it has espalier.json, or the older semantic-os.json
+%% rule: says whether the listed folder holds code that could be imported (a Python file or project file in it, or Python files in its src folder), without listing the files or looking inside other folders
 %% rule refuse: a refusal starts you back at your home folder and says why
 flowchart LR
     resolve[Find the folder] --> inside{Inside your home folder?}
