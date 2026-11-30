@@ -9,8 +9,8 @@ from pathlib import Path
 
 import pytest
 
-from semantic_os.agents import run_agent
-from semantic_os.workspace import Project, WorkspaceError
+from espalier.agents import run_agent
+from espalier.workspace import Project, WorkspaceError
 
 ROOT = Path(__file__).resolve().parent.parent
 ENV = {**os.environ, "PYTHONPATH": str(ROOT)}
@@ -22,7 +22,7 @@ FAKE_AGENT = """import pathlib, sys
 brief = sys.stdin.read()
 pathlib.Path("agent-args.txt").write_text("\\n".join(sys.argv[1:]))
 pathlib.Path("src").mkdir(exist_ok=True)
-pathlib.Path("src/orders.py").write_text('''from semantic_os import node
+pathlib.Path("src/orders.py").write_text('''from espalier import node
 
 @node("orders")
 def place(n):
@@ -59,7 +59,7 @@ def project(tmp_path: Path) -> Project:
 
 def _sos(*args: str, payload: object = None, cwd: Path | None = None, stdin: str | None = None):
     text = stdin if stdin is not None else json.dumps(payload) if payload is not None else ""
-    return subprocess.run([sys.executable, "-m", "semantic_os", *args], input=text, capture_output=True, text=True,
+    return subprocess.run([sys.executable, "-m", "espalier", *args], input=text, capture_output=True, text=True,
                           env=ENV, cwd=cwd or ROOT, timeout=120)
 
 
@@ -84,15 +84,15 @@ def test_mcp_server_speaks_json_rpc_and_never_records_stated(project: Project):
         {"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {"protocolVersion": "2025-06-18"}},
         {"jsonrpc": "2.0", "method": "notifications/initialized"},
         {"jsonrpc": "2.0", "id": 2, "method": "tools/list"},
-        {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "sos_record_decision", "arguments": {
+        {"jsonrpc": "2.0", "id": 3, "method": "tools/call", "params": {"name": "esp_record_decision", "arguments": {
             "flow": "orders", "step": "save", "topic": "storage", "choice": "sqlite file", "origin": "stated"}}},
-        {"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "sos_explain", "arguments": {}}},
-        {"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "sos_launch_missiles"}},
+        {"jsonrpc": "2.0", "id": 4, "method": "tools/call", "params": {"name": "esp_explain", "arguments": {}}},
+        {"jsonrpc": "2.0", "id": 5, "method": "tools/call", "params": {"name": "esp_launch_missiles"}},
     ]
     done = _sos("mcp", "--root", str(project.root), stdin="\n".join(json.dumps(x) for x in lines) + "\n")
     replies = [json.loads(x) for x in done.stdout.splitlines()]
     assert [r["id"] for r in replies] == [1, 2, 3, 4, 5]  # the notification got no reply
-    assert {t["name"] for t in replies[1]["result"]["tools"]} >= {"sos_check", "sos_record_decision"}
+    assert {t["name"] for t in replies[1]["result"]["tools"]} >= {"esp_check", "esp_record_decision"}
     assert "only the user states things, so it is filled" in replies[2]["result"]["content"][0]["text"]
     decision = project.draft("orders").decisions_for("save")[0]
     assert (decision.choice, decision.origin) == ("sqlite file", "filled")
@@ -120,16 +120,16 @@ def test_claude_fences_are_real_hooks(project: Project, tmp_path: Path):
     blocked = subprocess.run(guard_cmd, shell=True, input=json.dumps(_write("src/app.py")), capture_output=True,
                              text=True, env=ENV)
     assert blocked.returncode == 2, blocked.stderr  # the very command Claude Code would run blocks code in a plan
-    assert args[args.index("--tools") + 1] == "Read,Write,Edit,Glob,Grep" and "mcp__sos" in args
-    assert "Semantic OS: how to work in this project" in (project.root / "CLAUDE.md").read_text()
+    assert args[args.index("--tools") + 1] == "Read,Write,Edit,Glob,Grep" and "mcp__espalier" in args
+    assert "Espalier: how to work in this project" in (project.root / "CLAUDE.md").read_text()
 
 
 def test_build_with_codex_runs_fenced_then_checks(project: Project, tmp_path: Path):
     fake = tmp_path / "fake.py"
     fake.write_text(FAKE_AGENT)
-    config = json.loads((project.root / "semantic-os.json").read_text())
+    config = json.loads((project.root / "espalier.json").read_text())
     config.update(agent="codex", agent_args={"codex": [sys.executable, str(fake)]}, python=sys.executable)
-    (project.root / "semantic-os.json").write_text(json.dumps(config))
+    (project.root / "espalier.json").write_text(json.dumps(config))
     project = Project(project.root)
     state = project.start_build(wait=True)
     assert state.status == "ready", state.message
@@ -144,22 +144,40 @@ def test_handoff_writes_the_contract_and_keeps_your_text(project: Project):
     (project.root / "AGENTS.md").write_text("# House rules\n\nNo force pushes.\n")
     project.start_build("handoff")
     text = (project.root / "AGENTS.md").read_text()
-    assert text.startswith("# House rules\n\nNo force pushes.\n") and text.count("semantic-os:begin") == 1
+    assert text.startswith("# House rules\n\nNo force pushes.\n") and text.count("espalier:begin") == 1
     project.start_plan("mixed", agent="handoff") if project.build_state().status != "waiting_for_agent" else None
-    assert (project.root / "AGENTS.md").read_text().count("semantic-os:begin") == 1
+    assert (project.root / "AGENTS.md").read_text().count("espalier:begin") == 1
 
 
 def test_connect_installs_hooks_and_tools_without_dropping_yours(project: Project):
     settings = project.root / ".claude" / "settings.json"
     settings.parent.mkdir()
     settings.write_text(json.dumps({"hooks": {"PreToolUse": [{"matcher": "Bash", "hooks": [{"type": "command", "command": "mine"}]}]}}))
-    done = subprocess.run([sys.executable, "-m", "semantic_os.commands", "--project", str(project.root), "setup"],
+    done = subprocess.run([sys.executable, "-m", "espalier.commands", "--project", str(project.root), "setup"],
                           capture_output=True, text=True, env=ENV)
     assert done.returncode == 0, done.stderr
     hooks = json.loads(settings.read_text())["hooks"]
     commands = [h["command"] for e in hooks["PreToolUse"] for h in e["hooks"]]
     assert commands[0] == "mine" and "guard --stage auto" in commands[1] and hooks["Stop"]
-    assert json.loads((project.root / ".mcp.json").read_text())["mcpServers"]["sos"]["args"][:2] == ["-m", "semantic_os"]
-    again = subprocess.run([sys.executable, "-m", "semantic_os.commands", "--project", str(project.root), "setup"],
+    assert json.loads((project.root / ".mcp.json").read_text())["mcpServers"]["espalier"]["args"][:2] == ["-m", "espalier"]
+    again = subprocess.run([sys.executable, "-m", "espalier.commands", "--project", str(project.root), "setup"],
                            capture_output=True, text=True, env=ENV)
     assert again.returncode == 0 and len(json.loads(settings.read_text())["hooks"]["PreToolUse"]) == 2
+
+
+def test_projects_from_before_the_rename_keep_working(tmp_path: Path):
+    """semantic-os.json, .semantic-os/ and `from semantic_os import node` still work after the rename."""
+    subprocess.run(["git", "init", "-q", str(tmp_path)], check=True)
+    p = Project.init(tmp_path, flow="orders")
+    (tmp_path / "espalier.json").rename(tmp_path / "semantic-os.json")
+    p.state.rename(tmp_path / ".semantic-os")
+    old = Project(tmp_path)
+    assert old.state == tmp_path / ".espalier" and old.state.is_dir() and not (tmp_path / ".semantic-os").exists()
+    import semantic_os
+    from espalier import annotate
+    assert semantic_os.node is annotate.node and sys.modules["semantic_os.annotate"] is annotate
+    (tmp_path / "AGENTS.md").write_text("mine\n\n<!-- semantic-os:begin -->\nold\n<!-- semantic-os:end -->\n")
+    from espalier.agents.agent_run import write_contract
+    write_contract(str(tmp_path), "design")
+    text = (tmp_path / "AGENTS.md").read_text()
+    assert text.startswith("mine") and "semantic-os:begin" not in text and text.count("espalier:begin") == 1

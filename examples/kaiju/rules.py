@@ -7,8 +7,8 @@ from __future__ import annotations
 
 from typing import Any
 
-from semantic_os import rule
-from semantic_os.rules import RunContext
+from espalier import rule
+from espalier.rules import RunContext
 
 
 def _bundle_memories(bundle: Any) -> list[Any]:

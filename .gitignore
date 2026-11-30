@@ -1,6 +1,8 @@
-sos-out/
+esp-out/
 __pycache__/
 *.pyc
 .venv/
 *.egg-info/
+.espalier/
+sos-out/
 .semantic-os/

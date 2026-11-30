@@ -47,7 +47,7 @@ class Recorder:
 
 
 _recorder: Recorder | None = None
-_current: contextvars.ContextVar[Span | None] = contextvars.ContextVar("sos_span", default=None)
+_current: contextvars.ContextVar[Span | None] = contextvars.ContextVar("esp_span", default=None)
 
 
 def start_recording() -> Recorder:

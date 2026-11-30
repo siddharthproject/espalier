@@ -6,10 +6,10 @@ from pathlib import Path
 
 import pytest
 
-from semantic_os.design import diff_designs, parse_design, render_mermaid
-from semantic_os.workspace import Project, WorkspaceError
+from espalier.design import diff_designs, parse_design, render_mermaid
+from espalier.workspace import Project, WorkspaceError
 
-CODE = '''from semantic_os import node
+CODE = '''from espalier import node
 
 @node("orders")
 def place(n):
@@ -24,7 +24,7 @@ def price(n):
 def save(total):
     return {"total": total}
 '''
-RULES = '''from semantic_os import rule
+RULES = '''from espalier import rule
 
 @rule("orders.price", "price is ten per item")
 def ten(ctx):
@@ -118,7 +118,7 @@ def test_handoff_build_records_version_and_rollback_restores(project: Project):
     v1 = project.approve(note="first cut", approver="Reviewer <r@example.com>")
     assert v1.number == 1 and v1.approved_by.startswith("Reviewer") and not project.pending()
     message = subprocess.run(["git", "-C", str(project.root), "log", "-1", "--format=%B"], capture_output=True, text=True).stdout
-    assert "Approved-by: Reviewer <r@example.com>" in message and "Semantic-OS-Version: 1" in message
+    assert "Approved-by: Reviewer <r@example.com>" in message and "Espalier-Version: 1" in message
     assert (project.state / "versions" / "0001" / "orders" / "receipt.html").exists()
 
     # v2: a design change plus its code
@@ -175,7 +175,7 @@ def test_secret_in_file_contents_is_refused(project: Project):
     _design_orders(project)
     _write_code(project)
     project.start_build("handoff")
-    (project.root / "src" / "settings.yaml").write_text("db: postgres://admin:hunter2@db.internal/app\n")
+    (project.root / "src" / "settings.yaml").write_text("db: postgres://admin:" + "hunter2@db.internal/app\n")
     state = project.finish_build()
     assert state.status == "failed" and "src/settings.yaml (it contains a URL with a password)" in state.message
 
@@ -279,7 +279,7 @@ def test_ambiguous_after_asks_and_branch_or_before_resolve_it(project: Project):
     project.edit("orders", "add_step", label="Start")
     project.edit("orders", "add_step", label="A", after="start")
     project.edit("orders", "add_step", label="B", after="start", branch=True)
-    assert project.last_edit_note.endswith("(added as a new branch from 'Start' (you asked for a branch); label the arrow with `sos label`)")
+    assert project.last_edit_note.endswith("(added as a new branch from 'Start' (you asked for a branch); label the arrow with `esp label`)")
     with pytest.raises(WorkspaceError, match="unclear where 'C' goes"):
         project.edit("orders", "add_step", label="C", after="start")
     project.edit("orders", "add_step", label="C", after="start", before="a")

@@ -6,10 +6,10 @@ from pathlib import Path
 
 import pytest
 
-from semantic_os import annotate, node
-from semantic_os.checks import check_conformance, check_coverage, check_rules
-from semantic_os.design import DesignError, load_design
-from semantic_os.rules import Rule
+from espalier import annotate, node
+from espalier.checks import check_conformance, check_coverage, check_rules
+from espalier.design import DesignError, load_design
+from espalier.rules import Rule
 
 DESIGN = """%% flow: toy
 flowchart LR
@@ -167,7 +167,7 @@ def test_coverage_finds_missing_duplicate_and_undeclared(design, tmp_path: Path)
     code = tmp_path / "code"
     code.mkdir()
     (code / "impl.py").write_text(
-        'from semantic_os import node\n'
+        'from espalier import node\n'
         '@node("toy")\ndef f(): ...\n'
         '@node("toy.a")\ndef g(): ...\n'
         'with node("toy.a"): pass\n'
@@ -203,9 +203,9 @@ def test_rule_sees_its_flow_run(design):
 
 # --- boundaries (static) ------------------------------------------------------------
 
-from semantic_os.boundaries import check_boundaries  # noqa: E402
-from semantic_os.checks import check_replay  # noqa: E402
-from semantic_os.design import parse_design  # noqa: E402
+from espalier.boundaries import check_boundaries  # noqa: E402
+from espalier.checks import check_replay  # noqa: E402
+from espalier.design import parse_design  # noqa: E402
 
 
 def _code(tmp_path: Path, source: str) -> Path:
@@ -218,7 +218,7 @@ def _code(tmp_path: Path, source: str) -> Path:
 def test_io_between_steps_is_reported_with_its_path(tmp_path: Path):
     design = parse_design("%% flow: toy\n%% io: db.*\nflowchart LR\n a --> b\n")
     code = _code(tmp_path, (
-        "from semantic_os import node\n"
+        "from espalier import node\n"
         "import random\n"
         "class Service:\n"
         "    @node('toy')\n"
@@ -245,7 +245,7 @@ def test_io_between_steps_is_reported_with_its_path(tmp_path: Path):
 def test_marked_nondeterministic_step_is_allowed(tmp_path: Path):
     design = parse_design("%% flow: toy\n%% nondeterministic: a\nflowchart LR\n a --> b\n")
     code = _code(tmp_path, (
-        "from semantic_os import node\nfrom datetime import datetime\n"
+        "from espalier import node\nfrom datetime import datetime\n"
         "@node('toy')\ndef run():\n    stamp()\n"
         "@node('toy.a')\ndef stamp():\n    return datetime.now()\n"
     ))
@@ -254,7 +254,7 @@ def test_marked_nondeterministic_step_is_allowed(tmp_path: Path):
 
 def test_calling_a_parameter_is_unresolved(tmp_path: Path):
     design = parse_design("%% flow: toy\nflowchart LR\n a --> b\n")
-    code = _code(tmp_path, "from semantic_os import node\n@node('toy')\ndef run(callback):\n    callback()\n")
+    code = _code(tmp_path, "from espalier import node\n@node('toy')\ndef run(callback):\n    callback()\n")
     unresolved = check_boundaries(design, code).of_kind("unresolved")
     assert [f.call for f in unresolved] == ["callback"]
 
@@ -288,7 +288,7 @@ def test_replay_flags_changed_output_and_stops_after_declared_divergence(design)
 def test_shared_state_writes_print_and_dynamic_calls(tmp_path: Path):
     design = parse_design("%% flow: toy\nflowchart LR\n a --> b\n")
     code = _code(tmp_path, (
-        "from semantic_os import node\nimport os\nDB = {}\nOUTBOX = []\n"
+        "from espalier import node\nimport os\nDB = {}\nOUTBOX = []\n"
         "@node('toy')\ndef run(order):\n"
         "    step_a(order)\n"
         "    DB[order] = 'paid'\n"
@@ -309,9 +309,9 @@ def test_shared_state_writes_print_and_dynamic_calls(tmp_path: Path):
 
 # --- no empty passes ----------------------------------------------------------------
 
-from semantic_os import NOT_APPLICABLE, choose  # noqa: E402
-from semantic_os.checks import check_coverage as _coverage, unexercised_edges  # noqa: E402
-from semantic_os.receipt import build_receipt  # noqa: E402
+from espalier import NOT_APPLICABLE, choose  # noqa: E402
+from espalier.checks import check_coverage as _coverage, unexercised_edges  # noqa: E402
+from espalier.receipt import build_receipt  # noqa: E402
 
 DECISION = """%% flow: gate
 %% rule check: big orders are refused
@@ -416,7 +416,7 @@ def test_rule_that_cannot_fail_is_flagged(tmp_path: Path):
 def test_default_args_class_state_and_dynamic_imports(tmp_path: Path):
     design = parse_design("%% flow: toy\nflowchart LR\n a --> b\n")
     code = _code(tmp_path, (
-        "from semantic_os import node\nimport importlib\nfrom datetime import datetime\nfrom uuid import uuid4\n"
+        "from espalier import node\nimport importlib\nfrom datetime import datetime\nfrom uuid import uuid4\n"
         "class Service:\n"
         "    seen = []\n"
         "    def __init__(self):\n        self.local_list = []\n"

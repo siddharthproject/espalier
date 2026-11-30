@@ -1,12 +1,12 @@
-"""A Semantic OS project: designs you edit, builds an agent makes, versions you can roll back to.
+"""An Espalier project: designs you edit, builds an agent makes, versions you can roll back to.
 
 Layout inside the user's project::
 
-    semantic-os.json          settings (where code, rules and harness live; which agent builds)
+    espalier.json          settings (where code, rules and harness live; which agent builds)
     design/<flow>.mmd         the draft design: what you want (edited in the studio or by hand)
     design/<flow>/<box>.mmd   a box's inner layer: how it works, mostly filled in by the agent
-                              (see semantic_os.layers); checked and built like the outer design
-    .semantic-os/             local state (not committed)
+                              (see espalier.layers); checked and built like the outer design
+    .espalier/             local state (not committed)
         versions/<n>.json     what was built: design text, git commit, receipt summary
         receipts/<flow>/      the latest check of each flow
         history/<flow>.jsonl  previous drafts, for undo
@@ -33,11 +33,12 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
-from semantic_os.agents.agent_run import AGENTS, AgentError, AgentRun, run_agent
-from semantic_os.design import (
+from espalier.agents.agent_run import AGENTS, AgentError, AgentRun, run_agent
+from espalier.design import (
     Decision, Design, DesignError, DesignRule, diff_designs, diff_mermaid, parse_design, render_mermaid, slug,
 )
-from semantic_os.layers import describe_origins, layer_files, layer_flow_for
+from espalier.leaks import secret_reason as _secret_reason
+from espalier.layers import describe_origins, layer_files, layer_flow_for
 
 PLAN_MODES = {
     "ask": "asks you about every decision before anything is built",
@@ -46,15 +47,17 @@ PLAN_MODES = {
 }
 
 PACKAGE_ROOT = Path(__file__).resolve().parent.parent
-CONFIG_FILE = "semantic-os.json"
-STATE_DIR = ".semantic-os"
+CONFIG_FILE = "espalier.json"
+STATE_DIR = ".espalier"
+OLD_CONFIG_FILE = "semantic-os.json"  # projects started before the rename to Espalier
+OLD_STATE_DIR = ".semantic-os"
 DEFAULTS: dict[str, Any] = {
     "designs": "design",
     "code": "src",
     "rules": "checks/rules.py",
     "harness": "checks/harness.py",
     "cases": 100,
-    "python": "",  # interpreter for checks; empty = the one running Semantic OS
+    "python": "",  # interpreter for checks; empty = the one running Espalier
     "agent": "claude",  # "claude" or "codex" run headless, fenced; "handoff" waits for your own agent
     "agent_model": "",
     "agent_args": {},  # per agent, a base command replacing the default, e.g. {"codex": ["codex", "exec", "--full-auto"]}
@@ -102,10 +105,15 @@ class Project:
     def __init__(self, root: Path) -> None:
         self.root = root.resolve()
         config_path = self.root / CONFIG_FILE
+        if not config_path.exists() and (self.root / OLD_CONFIG_FILE).exists():
+            config_path = self.root / OLD_CONFIG_FILE  # still read the old name; nothing is renamed behind your back
         if not config_path.exists():
-            raise WorkspaceError(f"{self.root} is not a Semantic OS project (no {CONFIG_FILE}); run `sos init` there")
+            raise WorkspaceError(f"{self.root} is not an Espalier project (no {CONFIG_FILE}); run `esp init` there")
         self.config: dict[str, Any] = {**DEFAULTS, **json.loads(config_path.read_text())}
         self.state = self.root / STATE_DIR
+        old_state = self.root / OLD_STATE_DIR
+        if old_state.is_dir() and not self.state.exists():
+            old_state.rename(self.state)  # Espalier's own state (gitignored): safe to move to the new name
         for sub in ("versions", "receipts", "history", "build", "plan"):
             (self.state / sub).mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
@@ -129,7 +137,7 @@ class Project:
             design_file.write_text(f"%% flow: {slug(flow)}\nflowchart LR\n")
         ignore = root / ".gitignore"
         lines = ignore.read_text().splitlines() if ignore.exists() else []
-        for entry in (f"{STATE_DIR}/", "sos-out/", "__pycache__/"):
+        for entry in (f"{STATE_DIR}/", "esp-out/", "__pycache__/"):
             if entry not in lines:
                 lines.append(entry)
         ignore.write_text("\n".join(lines) + "\n")
@@ -266,14 +274,14 @@ class Project:
         return {"note": note_match.group(1).strip() if note_match else "", "changes": after, "new": [c for c in after if c not in before]}
 
     def _llm(self, prompt: str) -> str:
-        command = os.environ.get("SOS_LLM_CMD")
+        command = os.environ.get("ESP_LLM_CMD") or os.environ.get("SOS_LLM_CMD")
         args = shlex.split(command) if command else ["claude", "-p", "--tools", "", "--output-format", "text"]
         if not command and self.config.get("agent_model"):
             args += ["--model", self.config["agent_model"]]
         try:
             done = subprocess.run(args, input=prompt, capture_output=True, text=True, timeout=180, cwd=self.root)
         except FileNotFoundError as exc:
-            raise WorkspaceError("no LLM available: install Claude Code (`claude`) or set SOS_LLM_CMD to a command that reads a prompt on stdin") from exc
+            raise WorkspaceError("no LLM available: install Claude Code (`claude`) or set ESP_LLM_CMD to a command that reads a prompt on stdin") from exc
         except subprocess.TimeoutExpired as exc:
             raise WorkspaceError("the model took longer than 3 minutes") from exc
         if done.returncode != 0:
@@ -285,7 +293,7 @@ class Project:
         skeleton if there is none. Stubs fail until someone writes them, so they can't pass by accident."""
         written: list[str] = []
         rules_file = self.root / self.config["rules"]
-        existing = rules_file.read_text() if rules_file.exists() else "from semantic_os import NOT_APPLICABLE, rule\n"
+        existing = rules_file.read_text() if rules_file.exists() else "from espalier import NOT_APPLICABLE, rule\n"
         have = {(m.group(1), " ".join(m.group(2).lower().split())) for m in re.finditer(r"""@rule\(\s*["']([^"']+)["']\s*,\s*["'](.+?)["']\s*\)""", existing)}
         stubs = []
         for flow in self.designs():
@@ -321,7 +329,7 @@ class Project:
         out = self.state / "receipts" / flow
         python = self.config.get("python") or sys.executable
         args = [
-            python, "-m", "semantic_os", "check",
+            python, "-m", "espalier", "check",
             "--design", str(self.design_path(flow)), "--code", str(self.root / self.config["code"]),
             "--cases", str(cases or self.config["cases"]), "--out", str(out),
         ]
@@ -356,6 +364,18 @@ class Project:
         (self.state / "build" / "state.json").write_text(json.dumps(asdict(state), indent=2))
         return state
 
+    def files(self) -> list[str]:
+        """The project's files as the studio's explorer lists them: what git tracks or would track,
+        plus receipts and briefs from Espalier's state."""
+        listed = subprocess.run(["git", "ls-files", "--cached", "--others", "--exclude-standard"], cwd=self.root,
+                                capture_output=True, text=True).stdout.splitlines()
+        out = {f for f in listed if (self.root / f).is_file()}
+        for extra in [*self.state.glob("receipts/**/*.html"), *self.state.glob("receipts/**/*.md"),
+                      self.state / "build" / "brief.md", self.state / "plan" / "brief.md", self.state / "build" / "log.txt"]:
+            if extra.is_file():
+                out.add(extra.relative_to(self.root).as_posix())
+        return sorted(out)
+
     def build_log(self, tail: int = 200) -> str:
         path = self.state / "build" / "log.txt"
         return "\n".join(path.read_text().splitlines()[-tail:]) if path.exists() else ""
@@ -380,12 +400,12 @@ class Project:
         if self.build_state().status in ("running", "checking"):
             raise WorkspaceError("a build is already running")
         if self.plan_state().get("status") in ("running", "waiting_for_agent"):
-            raise WorkspaceError("a plan is in progress; check it (`sos plan --check`) before building")
+            raise WorkspaceError("a plan is in progress; check it (`esp plan --check`) before building")
         questions = self.questions()
         if questions:
             listed = "; ".join(f"{q['where']}: {q['topic']}?" for q in questions[:5])
             raise WorkspaceError(f"{len(questions)} open question(s) in the design: {listed}. Answer them "
-                                 "(`sos questions`, or in the studio) or let the agent decide, then build.")
+                                 "(`esp questions`, or in the studio) or let the agent decide, then build.")
         self._refuse_git_in_progress()
         preexisting = self._dirty_code()  # allowed (scaffold, rename-id, your own edits); shown at approval
         summary = [f"{flow}: {c}" for flow, changes in self.pending().items() for c in changes]
@@ -415,7 +435,7 @@ class Project:
         """Check every flow against the agent's work. If all pass, the build waits for approval."""
         state = self.build_state()
         if state.status not in ("waiting_for_agent", "failed", "running", "ready"):
-            raise WorkspaceError("no build is in progress. Start one first (`sos build`, or Build in the studio).")
+            raise WorkspaceError("no build is in progress. Start one first (`esp build`, or Build in the studio).")
         self._set_build(status="checking", round=max(state.round, 1))
         results = {flow: self.check(flow) for flow in self.flows()}
         if all(r.get("passed") for r in results.values()):
@@ -479,7 +499,7 @@ class Project:
         if others and not include_other:
             raise WorkspaceError(
                 "these files are outside the code, checks and design, and would be committed too: " + ", ".join(others[:8])
-                + ". Remove them or add them to .gitignore, or commit them on purpose: `sos approve --include-other`, "
+                + ". Remove them or add them to .gitignore, or commit them on purpose: `esp approve --include-other`, "
                 "or tick 'also commit' in the studio.")
         results = {flow: self.last_check(flow) or {} for flow in self.flows()}
         stale = [f for f, r in results.items() if not r.get("passed")]
@@ -516,7 +536,7 @@ class Project:
             self._set_build(status="error", message=str(exc))
 
     def _run_agent(self, prompt: str, stage: str, agent: str) -> AgentRun:
-        """Run an agent through the middle layer (semantic_os.agents, built from design/agent_run.mmd):
+        """Run an agent through the middle layer (espalier.agents, built from design/agent_run.mmd):
         the contract, the fences for this stage, then the agent on the brief."""
         try:
             return run_agent(str(self.root), agent, stage, prompt, designs=self.config["designs"].rstrip("/"),
@@ -592,7 +612,7 @@ class Project:
             self._run_agent(brief.read_text(), "plan", "handoff")  # writes the contract only
             return self._set_plan(status="waiting_for_agent", message=(
                 f"Ask your coding agent to follow {brief.relative_to(self.root)}, then press Check plan "
-                "(`sos plan --check`)."))
+                "(`esp plan --check`)."))
         def run() -> None:
             try:
                 self._run_agent(brief.read_text(), "plan", agent)
@@ -615,7 +635,7 @@ class Project:
         """
         state = self.plan_state()
         if state.get("status") not in ("running", "waiting_for_agent", "failed", "ready"):
-            raise WorkspaceError("no plan is in progress. Start one (`sos plan`, or Plan in the studio).")
+            raise WorkspaceError("no plan is in progress. Start one (`esp plan`, or Plan in the studio).")
         before: dict[str, str] = json.loads((self.state / "plan" / "before.json").read_text())
         mode = state.get("mode", "mixed")
         notes: list[str] = []
@@ -635,7 +655,7 @@ class Project:
                 for layer in self.layers(flow):
                     design = self.draft(layer)
                     self._enforce_origins(layer, design, parse_design(before[layer]) if layer in before else None, mode, notes)
-            from semantic_os.layers import discover_layers
+            from espalier.layers import discover_layers
             for flow in self.flows():
                 discover_layers(self.draft(flow), self.design_path(flow))  # misplaced or mislabeled layers fail here
         except (DesignError, WorkspaceError) as exc:
@@ -709,7 +729,7 @@ class Project:
             return box
 
     def find_decision(self, ref: str) -> dict[str, Any]:
-        """A decision by its id, a number from `sos questions`, or words from its topic."""
+        """A decision by its id, a number from `esp questions`, or words from its topic."""
         items = self.decisions()
         if ref.isdigit():
             questions = self.questions()
@@ -782,7 +802,7 @@ class Project:
 
     def record_decision(self, flow: str, topic: str, choice: str, step: str | None = None, origin: str = "filled",
                         options: list[str] | None = None) -> dict[str, Any]:
-        """An agent records a lower-level choice (from the sos tools). Never *stated*, and it may not
+        """An agent records a lower-level choice (from the Espalier tools). Never *stated*, and it may not
         overwrite a decision you stated."""
         if origin not in ("filled", "assumed", "open"):
             raise WorkspaceError(f"an agent records decisions as filled, assumed or open, not {origin!r}; only you state things")
@@ -819,7 +839,7 @@ class Project:
             title = f"Roll back to version {rollback_of}" if rollback_of else f"Build version {number}"
             body = "\n".join(f"- {s}" for s in summary[:30])
             listed = "\n".join(f"  {f}" for f in files[:60])
-            trailer = (f"Semantic-OS-Version: {number}\nApproved-by: {approved_by}\nApproved-via: {via}"
+            trailer = (f"Espalier-Version: {number}\nApproved-by: {approved_by}\nApproved-via: {via}"
                        + (f"\nApproval-note: {note}" if note else "") + (f"\nFailed-attempts: {attempts}" if attempts else ""))
             if files:
                 present = [f for f in files if (self.root / f).exists()]
@@ -855,7 +875,7 @@ class Project:
             return version
 
     def foreign_commits(self, number: int) -> list[str]:
-        """Commits after version ``number`` that Semantic OS did not make (a rollback undoes them too)."""
+        """Commits after version ``number`` that Espalier did not make (a rollback undoes them too)."""
         target = next((v for v in self.versions() if v.number == number), None)
         if target is None or not target.commit:
             return []
@@ -863,7 +883,7 @@ class Project:
         out = []
         for entry in filter(None, (e.strip() for e in log.split("\x01"))):
             head, _, body = entry.partition("\x00")
-            if "Semantic-OS-Version:" not in body:
+            if "Espalier-Version:" not in body:
                 out.append(head)
         return out
 
@@ -893,14 +913,14 @@ class Project:
                     f"the checks fail on version {number}'s code ({', '.join(failing)}: "
                     + "; ".join((results[f].get("problems") or [results[f].get("error", "")])[0] for f in failing)
                     + "). That can be the old code or the checker setup. Nothing was changed. "
-                    "Use `sos rollback --force` (or force in the studio) to roll back anyway.")
+                    "Use `esp rollback --force` (or force in the studio) to roll back anyway.")
             files = self._changed_files()
         except Exception:
             self._git("read-tree", "-u", "--reset", head)  # put everything back as it was
             raise
         summary = [f"Rolled back to version {number} (commit {target.commit[:8]})"]
         if foreign:
-            summary.append(f"This also undid {len(foreign)} commit(s) made outside Semantic OS: " + "; ".join(foreign[:5]))
+            summary.append(f"This also undid {len(foreign)} commit(s) made outside Espalier: " + "; ".join(foreign[:5]))
         version = self.record_version(summary, results, files=files, approved_by=approver or self._git_user(),
                                       note="rollback" + (" (forced, checks failing)" if failing else ""), rollback_of=number)
         self._log(f"[{_now()}] rolled back to version {number}; recorded version {version.number}")
@@ -997,6 +1017,7 @@ class Project:
                 "name": name, "file": str(self.design_path(name).relative_to(self.root)), "layer": draft.is_layer,
                 "box": self._box_label(name) if draft.is_layer else None,
                 "summary": describe_origins(draft), "text": self.draft_text(name), "built": self.built_text(name) is not None,
+                "built_text": self.built_text(name) or "",
                 "changes": self.changes(name), "diagram": self.diff_diagram(name),
                 "steps": [
                     {"id": n, "label": draft.labels[n], "rules": draft.rules_for(draft.qualify(n)),
@@ -1078,7 +1099,7 @@ def _apply(design: Design, op: str, a: dict[str, Any]) -> str:
                 if branch or design.shapes.get(x) == "{" or not successors:
                     if successors:
                         why = "it is a decision" if design.shapes.get(x) == "{" and not branch else "you asked for a branch"
-                        notes.append(f"added as a new branch from '{design.labels[x]}' ({why}); label the arrow with `sos label`")
+                        notes.append(f"added as a new branch from '{design.labels[x]}' ({why}); label the arrow with `esp label`")
                     continue
                 for q in successors:  # exactly one: insert between x and it
                     design.edges.discard((x, q))
@@ -1218,53 +1239,6 @@ def _step_table(design: Design) -> str:
     return "\n".join(rows) + "\n"
 
 
-_SECRET_CONTENT = [
-    (re.compile(r"[a-z][a-z0-9+.-]*://[^\s:/@]+:[^\s@/]+@"), "a URL with a password"),
-    (re.compile(r"AKIA[0-9A-Z]{16}"), "an AWS access key"),
-    (re.compile(r"-----BEGIN [A-Z ]*PRIVATE KEY-----"), "a private key"),
-    (re.compile(r"\b(sk|rk)-[A-Za-z0-9_-]{20,}"), "an API key"),
-    (re.compile(r"\bgh[pousr]_[A-Za-z0-9]{30,}"), "a GitHub token"),
-    (re.compile(r"xox[baprs]-[A-Za-z0-9-]{10,}"), "a Slack token"),
-    (re.compile(r"(?i)\b(password|passwd|secret|api_?key|token)\s*[:=]\s*(['\"]?[^\s'\"]{6,})"), "a password or key assignment"),
-]
-
-
-_ASSIGNMENT = "a password or key assignment"
-
-
-def _secret_reason(path: Path, name: str) -> str:
-    """Why a file looks like it holds a secret, or "" if it doesn't."""
-    if _looks_secret(name):
-        return "its name"
-    try:
-        if not path.is_file() or path.stat().st_size > 1_000_000:
-            return ""
-        text = path.read_text(errors="ignore")
-    except OSError:
-        return ""
-    for pattern, what in _SECRET_CONTENT:
-        for match in pattern.finditer(text):
-            if what == _ASSIGNMENT and _not_a_literal(match.group(2)):
-                continue
-            return f"it contains {what}"
-    return ""
-
-
-def _not_a_literal(value: str) -> bool:
-    """`TOKEN = secrets.token_urlsafe(16)`, `"__TOKEN__"`, `${API_KEY}`: code or a placeholder, not a secret."""
-    value = value.strip("'\"")
-    return ("(" in value or re.fullmatch(r"__\w+__", value) is not None or value[:1] in "${<"
-            or re.fullmatch(r"[A-Za-z_][\w.]*", value) is not None and "." in value)
-
-
-_SECRET_NAMES = (".env", ".pem", ".key", ".p12", "id_rsa", "id_ed25519", "credentials", "secret", ".netrc")
-
-
-def _looks_secret(path: str) -> bool:
-    name = Path(path).name.lower()
-    return name.startswith(".env") or any(token in name for token in _SECRET_NAMES[1:])
-
-
 _AGENT_NAMES = {"claude": "Claude Code", "codex": "Codex", "handoff": "your agent"}
 AGENT_FILES = ("CLAUDE.md", "AGENTS.md", ".mcp.json", ".claude/settings.json")
 
@@ -1274,9 +1248,9 @@ def _agent_failure(agent: str | int, output: str) -> str:
     lowered = output.lower()
     if "authenticate" in lowered or "login" in lowered or "log in" in lowered:
         return (f"{name} is not signed in for headless use (it said: {output.strip().splitlines()[-1][:160]}). "
-                "Sign it in from a terminal, or use hand-off (`sos build --handoff`, or 'hand off to my agent' in the "
-                "studio; `sos setup` gives your agent the guard and the sos tools). To edit the design without a "
-                "model, use the compose tools (`sos add-step`, `sos rule`, …).")
+                "Sign it in from a terminal, or use hand-off (`esp build --handoff`, or 'hand off to my agent' in the "
+                "studio; `esp setup` gives your agent the guard and the Espalier tools). To edit the design without a "
+                "model, use the compose tools (`esp add-step`, `esp rule`, …).")
     if isinstance(agent, int):
         return f"Claude Code exited with code {agent}: {output.strip()[-400:]}"
     return f"{output.strip()[-600:]}"
@@ -1286,7 +1260,7 @@ def _now() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
 
 
-_EDIT_PROMPT = """You edit software designs written as Mermaid flowcharts for Semantic OS.
+_EDIT_PROMPT = """You edit software designs written as Mermaid flowcharts for Espalier.
 
 Rules for the format:
 - Keep the first line exactly: %% flow: {flow}
@@ -1310,7 +1284,7 @@ Reply with the complete new design in one ```mermaid block, then one line starti
 with NOTE: that says in plain words what you changed or anything you were unsure about."""
 
 
-_HARNESS_STUB = '''"""Drives the flows ({flows}) with generated cases. Semantic OS records every annotated step."""
+_HARNESS_STUB = '''"""Drives the flows ({flows}) with generated cases. Espalier records every annotated step."""
 import random
 
 
@@ -1337,7 +1311,7 @@ _PLAN_MODE_RULES = {
 }
 
 
-_PLAN_BRIEF = """# Plan brief from Semantic OS (mode: {mode}, the agent {mode_text})
+_PLAN_BRIEF = """# Plan brief from Espalier (mode: {mode}, the agent {mode_text})
 
 Fill in how each box of the design works, one layer down. **Do not write code**: only design
 files under `{designs}/`. The user reviews the plan before anything is built.
@@ -1377,11 +1351,11 @@ files under `{designs}/`. The user reviews the plan before anything is built.
 ## The design
 
 {flows}
-When you are done, Semantic OS checks the plan and shows the user what you filled in.
+When you are done, Espalier checks the plan and shows the user what you filled in.
 """
 
 
-_BRIEF = """# Build brief from Semantic OS
+_BRIEF = """# Build brief from Espalier
 
 The design below is the source of truth. Make the code match it. Do not edit the design
 files under `{designs}/`; if the design looks wrong or impossible, say so in your final
@@ -1392,11 +1366,11 @@ message instead.
 - Code lives under `{code}/`.
 - Each flow has one entry point decorated `@node("<flow>")`. Each step `x` is implemented by
   exactly one function decorated `@node("<flow>.x")`, or a `with node("<flow>.x"):` block.
-  `from semantic_os import node`. The entry point calls the steps in the order of the arrows.
+  `from espalier import node`. The entry point calls the steps in the order of the arrows.
 - All I/O (database, network, LLM, files) happens inside a step, never in the code between steps.
 - Clock, randomness and IDs are only used inside steps the design marks `%% nondeterministic`,
   or are passed in (inject a clock or ID source).
-- A decision (a step with labeled arrows) calls `choose("<label>")` (`from semantic_os import choose`)
+- A decision (a step with labeled arrows) calls `choose("<label>")` (`from espalier import choose`)
   with the label of the arrow it takes. The checker fails runs that go down another arrow.
 - A `with node("<flow>.x", amount=amount) as step:` block records its keyword arguments as inputs;
   call `step.output(value)` to record what it produced.
@@ -1404,10 +1378,10 @@ message instead.
   its own flow with its own entry point.
 - Every `%% rule` line needs exactly one check in `{rules}`. A rule on a step is `@rule("<flow>.<step>", ...)`;
   a rule on the whole flow (`%% rule: ...`) is `@rule("<flow>", ...)` and sees the entry point's run.
-  `sos scaffold` writes failing stubs with the exact text:
+  `esp scaffold` writes failing stubs with the exact text:
 
   ```python
-  from semantic_os import NOT_APPLICABLE, rule
+  from espalier import NOT_APPLICABLE, rule
 
   @rule("<flow>.<step>", "<the rule text, exactly as written in the design>")
   def name(ctx):
@@ -1427,7 +1401,7 @@ message instead.
   inside the box must happen inside one of its inner steps, and its rules need checks too.
 - Prefer decorated functions over `with node(...)` blocks for any step that does I/O or varies, so tests
   can replace it: `with override("<flow>.<box>.y", raises=SomeError()):` or `returns=...` (from
-  `semantic_os import override`). Use overrides in the harness to reach failure paths (declines,
+  `espalier import override`). Use overrides in the harness to reach failure paths (declines,
   timeouts, bad replies) instead of hoping random inputs get there.
 - Follow the decisions listed with each design. If you must make a new lower-level choice (a library,
   a table layout, a retry policy), add it to that box's inner layer as
@@ -1442,5 +1416,5 @@ message instead.
 ## The design
 
 {flows}
-When you are done, Semantic OS checks the code against the design. You do not need to run it.
+When you are done, Espalier checks the code against the design. You do not need to run it.
 """

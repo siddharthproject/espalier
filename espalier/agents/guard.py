@@ -3,7 +3,7 @@
 Claude Code calls it before each guarded tool call with the call as JSON on stdin. Exit code 2
 with a reason on stderr blocks the call, and the reason goes back to the agent. The stage
 comes from the command line (the adapter bakes it in) or, with ``--stage auto``, from the
-project's plan and build state, so a hook installed once (`sos setup`) follows what is running.
+project's plan and build state, so a hook installed once (`esp setup`) follows what is running.
 """
 from __future__ import annotations
 
@@ -11,11 +11,11 @@ import json
 from dataclasses import dataclass
 from pathlib import Path
 
-from semantic_os import choose, node
+from espalier import choose, node
 
 READ_TOOLS = {"Read", "Glob", "Grep", "LS", "NotebookRead", "WebFetch", "WebSearch", "TodoWrite"}
 FILE_TOOLS = {"Write": "file_path", "Edit": "file_path", "MultiEdit": "file_path", "NotebookEdit": "notebook_path"}
-STATE_DIR = ".semantic-os"
+STATE_DIR = ".espalier"
 
 
 @dataclass
@@ -97,7 +97,7 @@ def _judge(event: Event, where: Target, designs: str) -> tuple[bool, str]:
     if not where.inside:
         return False, "it is outside the project"
     if where.path == STATE_DIR or where.path.startswith(STATE_DIR + "/"):
-        return False, "that is Semantic OS's own state (receipts, versions, briefs)"
+        return False, "that is Espalier's own state (receipts, versions, briefs)"
     in_designs = where.path.startswith(designs + "/")
     if event.stage == "plan" and not in_designs:
         return False, "planning writes only designs (inner layers and decisions), no code"
@@ -119,5 +119,5 @@ def deny(event: Event, where: Target, why: str, designs: str) -> Verdict:
         "build": f"While building, change code and checks; leave {designs}/*.mmd to the user and say in your "
                  "final message if the design looks wrong.",
     }.get(event.stage, "")
-    return Verdict(allow=False, reason=f"Semantic OS blocked {what}: {why}. {instead}".strip(),
+    return Verdict(allow=False, reason=f"Espalier blocked {what}: {why}. {instead}".strip(),
                    stage=event.stage, tool=event.tool, path=where.path)

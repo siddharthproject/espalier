@@ -3,13 +3,59 @@
 Every time working through the design was harder than it should be. Raw material for
 UX and design decisions. Newest first.
 
-## 2026-11-29 (night): the agent layer, built with Semantic OS itself
+## 2026-11-30 (later): renamed to Espalier
 
-The middle layer between Semantic OS and coding agents (adapters for Claude Code, Codex and
-hand-off; a guard hook; a Stop hook; the sos MCP tool server; the CLAUDE.md/AGENTS.md
+Semantic OS is now **Espalier**: a fruit tree trained to grow along a frame. The agent grows the
+code, but only along the shape your design sets. What changed:
+
+- the package is `espalier` and the CLI is `esp`
+- project state is in `.espalier/` and the config is `espalier.json`
+- the MCP server is `espalier`, with tools `esp_*`
+
+Older projects keep working without changes. `semantic-os.json` is still read, `.semantic-os/`
+moves to `.espalier/` on first use, `from semantic_os import node` resolves to Espalier, `sos`
+still runs, and an old contract block in CLAUDE.md or AGENTS.md is replaced, not duplicated.
+Older entries below were updated to the new name.
+
+The rename touched old test fixtures with fake secrets, and the build's secret scanner caught
+them. A mechanical rename also broke a real worktree path in an old doc (`kaiju-memory-sos`),
+which was put back by hand.
+
+## 2026-11-30: the studio becomes an IDE
+
+Two critics, an IDE power user and a visual-tool designer, independently said the studio was a
+page, not a workbench. There was no project tree, no links from design to code to evidence, problems
+were scattered across the page, and agent runs were invisible. The rebuild follows their shared plan:
+
+- a design tree (flow › box › inner layer)
+- editor tabs over designs, code, receipts, diffs and versions
+- one diagram with three overlays: fill shows the check result, border colour shows who decided,
+  dashes show what isn't built yet
+- an inspector with box ↔ code ↔ rule ↔ evidence links
+- Problems, Questions, Session and Output panels
+- a status bar, a ⌘K palette and keyboard navigation
+
+1. **The only security-relevant piece was designed and checked first.** Reading project files
+   into the browser is the `file_view` flow: it never shows files outside the project, private
+   state or secrets, and it caps file size. Sabotaging it (dropping the secret check, allowing paths
+   outside the project) broke exactly those rules. Everything else is UI, checked by tests and by
+   looking at it in the browser pane.
+2. **The secret scanner kept blocking honest builds.** Its own module was named `secretscan.py`,
+   the test fixtures contained fake keys, and `token=False` in a function call looked like an
+   assignment. Booleans and `None` no longer count as secrets, the fake secrets are built at
+   runtime, and the module is now `leaks.py`.
+3. **Receipts couldn't be linked to a box.** They only had `#span-N` anchors. They now accept
+   `#node-<id>`, so "evidence" opens on the box itself.
+4. **Packaging bug found along the way.** `pyproject.toml` listed only `espalier`, so a wheel
+   would have shipped without `espalier.agents`.
+
+## 2026-11-29 (night): the agent layer, built with Espalier itself
+
+The middle layer between Espalier and coding agents (adapters for Claude Code, Codex and
+hand-off; a guard hook; a Stop hook; the esp MCP tool server; the CLAUDE.md/AGENTS.md
 contract) was designed as three flows in `design/` (`agent_run`, `guard`, `mcp`, plus an inner
 layer for `agent_run.launch`). It was then built in hand-off mode, with Claude as the agent,
-until `sos build --check` passed.
+until `esp build --check` passed.
 
 1. **The checker caught two weak rules of mine.**
    - "A decision the agent records is never stated" only looked at the test world, which the
@@ -29,10 +75,10 @@ until `sos build --check` passed.
 4. **The secret scanner blocked the framework's own build.** `TOKEN = secrets.token_urlsafe(16)`
    in `studio.py` looked like a key assignment. Assignments whose value is code or a placeholder
    no longer count.
-5. **Name clash.** `sos connect` already meant "connect two steps", so the agent setup command
-   is `sos setup`. A design-level registry of command names would have caught this before the
+5. **Name clash.** `esp connect` already meant "connect two steps", so the agent setup command
+   is `esp setup`. A design-level registry of command names would have caught this before the
    build. The tests caught it here.
-6. **Only the designed core is checked.** `semantic_os/agents/` (the designed core) is checked;
+6. **Only the designed core is checked.** `espalier/agents/` (the designed core) is checked;
    the glue (`connect.py`, CLI wiring) is covered by pytest only. The approval screen lists that
    glue as "outside code/checks/design". That's honest, but a framework that builds itself will
    want several code roots.
@@ -50,12 +96,12 @@ remained was **evidence that looked trustworthy but wasn't**, and **a workflow t
 | 1 | Rules saw objects as they were at the end of the run: a later step changed an earlier step's output, so a correct step failed its rule | Inputs and outputs are deep-copied when recorded |
 | 4 | Code between steps could return early, skip the rest of the flow and still PASS | Every run must reach an ending step (one with no outgoing arrows), or it fails, naming where it stopped |
 | 4 | A decision chose "suspicious", the code ignored it, and the receipt *also* said the 'suspicious' arrow was never taken ("Extend the harness") | Arrows a decision chose count as reached; only the misrouting is reported |
-| 1 | `choose()` can't name an unlabeled arrow, and nothing said so | A decision with unlabeled arrows fails with "label its arrows first (`sos label …`)". A plain step with one labeled arrow is no longer treated as a decision |
+| 1 | `choose()` can't name an unlabeled arrow, and nothing said so | A decision with unlabeled arrows fails with "label its arrows first (`esp label …`)". A plain step with one labeled arrow is no longer treated as a decision |
 | 4 | Secrets were detected only by file name: a `.yaml` holding a Postgres URL with its password inline was committed | File contents are scanned for URLs with passwords, cloud keys, private keys, API tokens and password assignments |
-| 3, 4 | Approval was an honor system: an agent could approve under your name, and a weakened check showed only as a file name | Approval shows the **diff of the rules and harness**, and warns when the code and its checks changed together. It records `Approved-via` (studio / terminal / unattended). `sos approve` refuses without a terminal unless `--unattended`. Changed files outside the code, checks and design need explicit opt-in. Still not proof of identity (see below) |
+| 3, 4 | Approval was an honor system: an agent could approve under your name, and a weakened check showed only as a file name | Approval shows the **diff of the rules and harness**, and warns when the code and its checks changed together. It records `Approved-via` (studio / terminal / unattended). `esp approve` refuses without a terminal unless `--unattended`. Changed files outside the code, checks and design need explicit opt-in. Still not proof of identity (see below) |
 | 3 | Failed attempts vanished from the record | The version keeps its failed-attempt count (`Failed-attempts:` trailer) and a copy of the build log, attempts and brief |
-| 1 | `sos versions` missed changes made after the build started | The version summary is worked out at approval, from built vs. draft |
-| 1, 2, 3, 4 | Any uncommitted file blocked a build, including the ones `sos scaffold` and `sos rename-id` had just written, and brownfield edits made first | A build can start with files already changed. They are recorded and shown at approval as "changed before the build started" |
+| 1 | `esp versions` missed changes made after the build started | The version summary is worked out at approval, from built vs. draft |
+| 1, 2, 3, 4 | Any uncommitted file blocked a build, including the ones `esp scaffold` and `esp rename-id` had just written, and brownfield edits made first | A build can start with files already changed. They are recorded and shown at approval as "changed before the build started" |
 | 4 | After a crash, the old `.md`/`.html` receipt still said PASS; a stale `problems.md` leaked into unrelated runs | Every receipt file is deleted before a check; problems are cleared at build start and on a pass |
 | 1 | `add-step --after` on a step with two arrows silently made a branch | It now refuses and asks for `--before` or `--branch`. After a decision it branches and says so. Every placement is named in the edit output |
 | 2, 4 | Default-argument clocks and IDs (`clock=datetime.now`), class-level shared lists (`Cls.seen.append`, `self.seen.append`), and `importlib.import_module` slipped past the static check | Defaults are followed as calls. Mutable class attributes count as shared state. Dynamic imports and `exec`/`eval` are listed as unresolved |
@@ -70,12 +116,12 @@ Still open, honestly:
   sign-in.
 - **Branches inside a step that the harness never reaches** still pass. Line and branch
   coverage per step is the next check.
-- **No `sos adopt`** (proposing a design from existing code) yet. Version history is
+- **No `esp adopt`** (proposing a design from existing code) yet. Version history is
   still local, apart from the commit trailers.
 
 ## 2026-11-29 (later): critique round 1, four simulated developers
 
-Four critic agents, each a different kind of developer, built a sample project with `sos`
+Four critic agents, each a different kind of developer, built a sample project with `esp`
 and the studio, acting as the coding agent themselves in hand-off mode. Their projects:
 - invite a teammate (a greenfield backend developer)
 - adopting it on a messy checkout (a tech lead with an existing service)
@@ -93,14 +139,14 @@ They agreed on one thing: **a green receipt could not be trusted.**
 | 4 | A stale receipt from a crashed run was stamped as a version | The receipt is deleted before every run, and its timestamp is checked |
 | 2, 4 | Dict "db" writes, `print`, `os.system` and `getattr` dispatch were invisible | Detected as I/O outside steps, or listed as unresolved |
 | 4 | `build --check` ran `git add -A`, committing `.env.local` and work in progress | Checking needs an active build. A pass waits for **approval**. Only the changed files are committed, and nothing else may be staged. Files that look like secrets are refused |
-| 3 | No sign-off, no audit trail | Approve with a note. `Approved-by` and `Semantic-OS-Version` trailers go in the commit. Each version keeps its frozen receipt |
+| 3 | No sign-off, no audit trail | Approve with a note. `Approved-by` and `Espalier-Version` trailers go in the commit. Each version keeps its frozen receipt |
 | 4 | Rollback used `git revert` over a range: it wedged the repo, undid foreign commits silently, and recorded failing versions | Rollback restores the tree (`read-tree`), runs checks first and changes nothing if they fail, restores HEAD on any error, and names foreign commits it would undo (the CLI asks for `--yes`) |
 | 1, 2, 3 | A "Start" placeholder step, no way to change an id, add a flow, mark a decision or label an arrow, and edits with silent side effects | Flows start empty. Added `rename-id` (rewrites `@node`/`@rule` in code), `flow`, `mark`, `label`, `brief` and `scaffold` (failing rule stubs). Every edit prints the resulting arrows, and removed rules are named |
 | 3 | The receipt's words were opaque; counterexamples weren't linked to runs; "observed" looked like a warning | Verdicts renamed (*unchecked*, grey) with a legend and plain meanings. Counterexample runs are listed first, with every field (no hidden fields; `%% hide:` is opt-in). The headline is "PASS · 2 of 5 steps checked by rules, 3 ran unchecked" |
 | studio | Polling redrew the page every 2.5 s, so buttons moved under clicks and the build mode reset | Redraw only on change; remember the mode |
 
 Not done yet: mutation testing of code (the probe alters outputs, not code), proposing a
-design from existing code (`sos adopt`), version history that survives a clone (git trailers
+design from existing code (`esp adopt`), version history that survives a clone (git trailers
 are a start), rules spanning flows, and line coverage inside steps.
 
 ## 2026-11-29: wireframe v0 on kaiju-memory retrieval
@@ -126,7 +172,7 @@ are a start), rules spanning flows, and line coverage inside steps.
    annotation (`%% join assemble: all`) would do.
 8. **Inline steps needed a `with` block** (record access is a loop inside `retrieve`, not
    a function). Worked fine; worth keeping both forms.
-9. **The product now imports `semantic_os`.** Kaiju's tests need it on the path. Fine
+9. **The product now imports `espalier`.** Kaiju's tests need it on the path. Fine
    for a branch; for real use it needs to be a tiny, dependency-free package or an
    optional import.
 10. **The HTML receipt needs a server** to load Mermaid from the CDN; opened as a local

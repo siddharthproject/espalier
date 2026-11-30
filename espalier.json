@@ -1,6 +1,6 @@
 {
   "designs": "design",
-  "code": "semantic_os/agents",
+  "code": "espalier/agents",
   "rules": "checks/rules.py",
   "harness": "checks/harness.py",
   "agent": "claude"

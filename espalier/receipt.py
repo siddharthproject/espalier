@@ -15,10 +15,10 @@ from dataclasses import dataclass, field, fields, is_dataclass
 from datetime import UTC, datetime
 from typing import Any
 
-from semantic_os.annotate import Span
-from semantic_os.boundaries import Boundaries
-from semantic_os.checks import Conformance, Coverage, Replay, RuleResult
-from semantic_os.design import Design
+from espalier.annotate import Span
+from espalier.boundaries import Boundaries
+from espalier.checks import Conformance, Coverage, Replay, RuleResult
+from espalier.design import Design
 
 # Verdicts, strongest evidence first.
 FAILED = "failed"
@@ -192,7 +192,7 @@ def apply_decisions(receipts: dict[str, Receipt], findings: Any) -> None:
         target = report(node_id) or top.nodes[0]
         for q in questions:
             target.problems.append(f"open question: {q.topic}?" + (f" (options: {'; '.join(q.options)})" if q.options else "")
-                                   + " Answer it (`sos questions`, or in the studio) before building.")
+                                   + " Answer it (`esp questions`, or in the studio) before building.")
     for node_id, assumed in findings.assumed.items():
         target = report(node_id) or top.nodes[0]
         target.warnings += [f"the agent assumed this (you never said it): {d.text()}. Keep it or change it." for d in assumed]
@@ -203,7 +203,7 @@ def apply_decisions(receipts: dict[str, Receipt], findings: Any) -> None:
 
 def roll_up(outer: Receipt, inner: Receipt, varies_because: list[str] | None = None) -> None:
     """A box passes only if its inner layer passes; its notes say what is inside."""
-    from semantic_os.layers import describe_origins  # local import: layers imports boundaries only
+    from espalier.layers import describe_origins  # local import: layers imports boundaries only
 
     box = next((n for n in outer.nodes if n.node_id == inner.design.flow), None)
     if box is None:
@@ -261,7 +261,7 @@ def _node(design: Design, node_id: str, undeclared: bool, coverage: Coverage, co
         names = ", ".join(f"'{design.label(design.qualify(b))}'" for b in unlabeled)
         report.problems.append(
             f"is a decision, but its arrows to {names} have no labels, so the code cannot say which one it takes. "
-            f"Label its arrows first (`sos label {design.local(node_id)} TO LABEL`), then call choose(...) with the label."
+            f"Label its arrows first (`esp label {design.local(node_id)} TO LABEL`), then call choose(...) with the label."
         )
     unreported = conformance.unreported_decisions.get(node_id, 0)
     if unreported:
@@ -581,7 +581,7 @@ def compact(value: Any, depth: int = 0, full: bool = False, hide: set[str] | fro
 
 _HTML = """<!doctype html>
 <html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
-<title>Semantic OS receipt</title>
+<title>Espalier receipt</title>
 <style>
 :root{--bg:#fafafa;--fg:#1a1a1a;--muted:#666;--card:#fff;--line:#ddd;--bad:#c0392b;--good:#1e8449;--warn:#b9770e}
 @media (prefers-color-scheme:dark){:root{--bg:#161616;--fg:#eee;--muted:#aaa;--card:#202020;--line:#333}}
@@ -637,6 +637,9 @@ function show(key){
   document.getElementById("detail").innerHTML = h;
 }
 function openFromHash(){
+  const byNode = location.hash.match(/^#node-(.+)$/);  // the studio links a box straight to its evidence
+  if(byNode){ const id = decodeURIComponent(byNode[1]); const key = Object.keys(DATA.nodes).find(k => k === id || k.endsWith("." + id) || DATA.nodes[k].id === id);
+    if(key){ show(key); return true; } }
   const m = location.hash.match(/^#span-(\\d+)$/); if(!m) return false;
   const span = Number(m[1]);
   const key = Object.keys(DATA.nodes).find(k => DATA.nodes[k].samples.some(s => s.span === span));

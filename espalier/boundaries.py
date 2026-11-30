@@ -27,7 +27,7 @@ from collections import defaultdict
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from semantic_os.design import Design
+from espalier.design import Design
 
 DEFAULT_IO = [
     "*.messages.create", "*.chat.completions.create", "*.responses.create",  # LLM APIs
@@ -159,7 +159,7 @@ def check_boundaries(design: Design, code_root: Path) -> Boundaries:
         if text is None:
             report("unresolved", ast.unparse(call.func), func, call.lineno, box, path)
             return
-        if text in {"node", "semantic_os.node", "choose", "semantic_os.choose"} or _matches(text, ignore):
+        if text in {"node", "espalier.node", "choose", "espalier.choose"} or _matches(text, ignore):
             return
         if box is None and isinstance(call.func, ast.Attribute) and call.func.attr in _MUTATORS:
             if _is_shared(call.func.value, func):

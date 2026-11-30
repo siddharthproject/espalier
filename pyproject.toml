@@ -1,16 +1,21 @@
 [project]
-name = "semantic-os"
+name = "espalier"
 version = "0.0.1"
 description = "Check that code follows its design, and show the evidence on the design."
 requires-python = ">=3.12"
 dependencies = []
 
 [project.scripts]
-sos = "semantic_os.commands:main"
+esp = "espalier.commands:main"
+espalier = "espalier.commands:main"
+sos = "espalier.commands:main"  # the name before the rename
 
 [build-system]
 requires = ["setuptools>=68"]
 build-backend = "setuptools.build_meta"
 
 [tool.setuptools]
-packages = ["semantic_os"]
+packages = ["espalier", "espalier.agents", "semantic_os"]
+
+[tool.setuptools.package-data]
+espalier = ["studio.html"]

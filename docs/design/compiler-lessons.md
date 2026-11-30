@@ -64,7 +64,7 @@ Two notes:
 
 ---
 
-## 4. What carries over to Semantic OS
+## 4. What carries over to Espalier
 
 | Compiler idea | Our equivalent |
 |---|---|

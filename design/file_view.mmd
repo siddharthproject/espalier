@@ -1,0 +1,10 @@
+%% flow: file_view
+%% rule: never shows a file outside the project
+%% rule: never shows Espalier's own state, except receipts, briefs and the build log
+%% rule: never shows a file that looks like it holds a secret
+%% rule read: shows at most 400 KB of a file and says when it cut the rest
+%% rule refuse: a refusal says why, without showing any of the file
+flowchart LR
+    resolve[Find the file in the project] --> allowed{May the studio show it?}
+    allowed -->|yes| read[Read it]
+    allowed -->|no| refuse[Refuse with the reason]

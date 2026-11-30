@@ -1,6 +1,6 @@
 # Wireframe v0: checking kaiju-memory's retrieval against its design
 
-Built 2026-11-29. The first end-to-end slice of Semantic OS, run on a real system
+Built 2026-11-29. The first end-to-end slice of Espalier, run on a real system
 (kaiju-memory) rather than a toy.
 
 ## What it does
@@ -25,15 +25,15 @@ checking and the debugger view.
 
 | Piece | File | What it does |
 |---|---|---|
-| Annotations | `semantic_os/annotate.py` | `@node(...)` decorator or `with node(...)` block. Records nested spans when recording is on; does nothing otherwise. Works across `asyncio.gather`. |
-| Design | `semantic_os/design.py` | Parses a Mermaid flowchart (with `%% flow: name`) into boxes and arrows. |
-| Checks | `semantic_os/checks.py` | Coverage (static scan for annotations), conformance (span tree vs. arrows), rules (per-box behavior). |
-| Rules | `semantic_os/rules.py` | `@rule(node_id, description)`; a rule returns `None` or a counterexample. |
-| Receipt | `semantic_os/receipt.py` | Verdict per box: *tested*, *observed* (ran in order, no rules), *failed*, *not run*, *not annotated*, *undeclared*. Markdown and HTML. |
-| CLI | `semantic_os/cli.py` | `python -m semantic_os check ...`; exits 1 on a failing receipt. |
-| Claude Code hook | `semantic_os/hook.py` | Stop hook: exits 2 with the receipt's problems so the agent must fix them before finishing. |
+| Annotations | `espalier/annotate.py` | `@node(...)` decorator or `with node(...)` block. Records nested spans when recording is on; does nothing otherwise. Works across `asyncio.gather`. |
+| Design | `espalier/design.py` | Parses a Mermaid flowchart (with `%% flow: name`) into boxes and arrows. |
+| Checks | `espalier/checks.py` | Coverage (static scan for annotations), conformance (span tree vs. arrows), rules (per-box behavior). |
+| Rules | `espalier/rules.py` | `@rule(node_id, description)`; a rule returns `None` or a counterexample. |
+| Receipt | `espalier/receipt.py` | Verdict per box: *tested*, *observed* (ran in order, no rules), *failed*, *not run*, *not annotated*, *undeclared*. Markdown and HTML. |
+| CLI | `espalier/cli.py` | `python -m espalier check ...`; exits 1 on a failing receipt. |
+| Claude Code hook | `espalier/hook.py` | Stop hook: exits 2 with the receipt's problems so the agent must fix them before finishing. |
 | Kaiju example | `examples/kaiju/` | Two designs, rules written from the design, a harness that drives the real pipeline. |
-| Tests | `tests/test_semantic_os.py` | 13 tests of the checker itself (parsing, recording, each kind of violation). |
+| Tests | `tests/test_espalier.py` | 13 tests of the checker itself (parsing, recording, each kind of violation). |
 
 ## What happened on kaiju-memory
 
@@ -71,12 +71,12 @@ memories, so the pass isn't vacuous. Kaiju's own 6 tests still pass.
 cd ~/projects/semantic-os
 export PYTHONPATH=$PWD:$HOME/projects/kaiju-memory-sos
 PY=$HOME/projects/kaiju-memory/.venv/bin/python
-$PY -m semantic_os check \
+$PY -m espalier check \
   --design examples/kaiju/design/retrieval.mmd \
   --code ~/projects/kaiju-memory-sos/kaiju_memory \
   --rules examples/kaiju/rules.py --harness examples/kaiju/harness.py \
-  --cases 300 --out sos-out/latest -v
-python3 -m http.server 8765 --directory sos-out   # open http://localhost:8765/latest/receipt.html
+  --cases 300 --out esp-out/latest -v
+python3 -m http.server 8765 --directory esp-out   # open http://localhost:8765/latest/receipt.html
 ```
 
 Unit tests: `PYTHONPATH=. $PY -m pytest -q tests`

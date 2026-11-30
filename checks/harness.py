@@ -12,8 +12,9 @@ import tempfile
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from semantic_os.agents import handle, guard, run_agent
-from semantic_os.agents.agent_run import BEGIN, END, AgentError
+from espalier.agents import handle, guard, run_agent
+from espalier.agents.files import view_file
+from espalier.agents.agent_run import BEGIN, END, AgentError
 
 FAKE_AGENT = """import pathlib, sys
 brief = sys.stdin.read()
@@ -62,17 +63,20 @@ class World:
     fail_line: str = FAIL_LINE
     backend: FakeBackend = field(default_factory=FakeBackend)
     runnable: set = field(default_factory=set)  # tool names call_tool actually runs
+    file_root: str = ""  # the project the file viewer reads from
+    big_line: str = "x" * 99 + "\n"
 
 
 def run(cases, seed):
     rng = random.Random(seed)
-    base = Path(tempfile.gettempdir()) / f"sos-agents-harness-{seed}"
+    base = Path(tempfile.gettempdir()) / f"espalier-harness-{seed}"
     shutil.rmtree(base, ignore_errors=True)
     base.mkdir(parents=True)
     world = World(base=base)
     _agent_runs(world, rng, max(16, cases // 4))
     _guard_calls(world, rng, cases * 2)
     _mcp_messages(world, rng, cases)
+    _file_views(world, rng, cases)
     return world
 
 
@@ -109,7 +113,7 @@ def _agent_runs(world, rng, count):
 
 GUARD_TOOLS = ["Read", "Glob", "Grep", "Write", "Edit", "MultiEdit", "NotebookEdit", "Bash", "TodoWrite", "Task"]
 GUARD_PATHS = ["design/orders.mmd", "design/orders/save.mmd", "design/orders/save/write.mmd", "src/app.py",
-               "checks/rules.py", ".semantic-os/build/state.json", "../elsewhere/x.py", "/etc/hosts",
+               "checks/rules.py", ".espalier/build/state.json", "../elsewhere/x.py", "/etc/hosts",
                "designs/sneaky.mmd", "./design/../src/app.py", "CLAUDE.md", "{abs}/design/orders.mmd",
                "{abs}/src/app.py"]
 
@@ -118,7 +122,7 @@ def _guard_calls(world, rng, count):
     roots = {}
     for kind, status in (("plan", "waiting_for_agent"), ("build", "running"), ("idle", "passed")):
         root = world.base / f"project-{kind}"
-        state = root / ".semantic-os" / ("plan" if kind == "plan" else "build")
+        state = root / ".espalier" / ("plan" if kind == "plan" else "build")
         state.mkdir(parents=True)
         (state / "state.json").write_text(json.dumps({"status": status}))
         roots[kind] = root
@@ -141,7 +145,7 @@ def _guard_calls(world, rng, count):
 
 def _mcp_messages(world, rng, count):
     backend = world.backend
-    for name in [*__import__("semantic_os.agents.mcp", fromlist=["TOOLS"]).TOOLS, "sos_delete_everything", "sos_build"]:
+    for name in [*__import__("espalier.agents.mcp", fromlist=["TOOLS"]).TOOLS, "esp_delete_everything", "esp_build"]:
         reply = handle(json.dumps({"jsonrpc": "2.0", "id": f"probe-{name}", "method": "tools/call",
                                    "params": {"name": name, "arguments": {"flow": "orders", "topic": f"probe {name}", "choice": "x"}}}), backend)
         if not reply["result"]["content"][0]["text"].startswith("unknown tool"):
@@ -154,9 +158,9 @@ def _mcp_messages(world, rng, count):
         '{"jsonrpc":"2.0","id":2,"method":"ping"}',
         'not json at all',
         '[1, 2]',
-        '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"sos_nope"}}',
-        '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"sos_check","arguments":["x"]}}',
-        '{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"sos_record_decision","arguments":{"flow":"nope","topic":"t","choice":"c"}}}',
+        '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"esp_nope"}}',
+        '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"esp_check","arguments":["x"]}}',
+        '{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"esp_record_decision","arguments":{"flow":"nope","topic":"t","choice":"c"}}}',
     ]
     for line in fixed:
         handle(line, backend)
@@ -170,8 +174,8 @@ def _mcp_messages(world, rng, count):
         elif pick < 0.25:
             message = {"jsonrpc": "2.0", "id": mid, "method": rng.choice(["resources/list", "prompts/list"])}
         else:
-            name = rng.choice(["sos_brief", "sos_check", "sos_explain", "sos_questions", "sos_record_decision",
-                               "sos_record_decision", "sos_record_decision", "sos_rm"])
+            name = rng.choice(["esp_brief", "esp_check", "esp_explain", "esp_questions", "esp_record_decision",
+                               "esp_record_decision", "esp_record_decision", "esp_rm"])
             args = {"flow": rng.choice(["orders", "orders.save", "broken"]),
                     "topic": f"topic {n}", "choice": rng.choice(["Postgres", "?", "retry once"]),
                     "origin": rng.choice(["filled", "assumed", "open", "stated", "STATED", "", None])}
@@ -181,3 +185,35 @@ def _mcp_messages(world, rng, count):
                 args["step"] = "save"
             message = {"jsonrpc": "2.0", "id": mid, "method": "tools/call", "params": {"name": name, "arguments": args}}
         handle(json.dumps(message), backend)
+
+
+FILES = {
+    "src/app.py": "def main():\n    return 1\n",
+    "design/orders.mmd": "%% flow: orders\nflowchart LR\n    a[A] --> b[B]\n",
+    "README.md": "# Readme\n",
+    ".env": "API_KEY=abc\n",
+    "config/prod.yaml": "db: postgres://admin" + ":hunter22" + "@db.internal/app\n",  # split so this file holds no secret
+    "notes/keys.txt": "password = \"correct-horse-battery\"\n",
+    ".espalier/receipts/orders/receipt.html": "<h1>Receipt</h1>",
+    ".espalier/build/log.txt": "round 1: building\n",
+    ".espalier/build/brief.md": "# Build brief\n",
+    ".espalier/build/state.json": "{\"status\": \"idle\"}",
+    ".espalier/plan/before.json": "{}",
+    ".git/config": "[core]\n",
+}
+ASKED = [*FILES, "data/big.log", "../outside.txt", "/etc/hosts", "src/missing.py", "./src/../src/app.py",
+         "src/../../escape.py", "/{root}/src/app.py", ".espalier/receipts/../build/state.json"]
+
+
+def _file_views(world, rng, count):
+    root = world.base / "viewer"
+    for rel, text in FILES.items():
+        (root / rel).parent.mkdir(parents=True, exist_ok=True)
+        (root / rel).write_text(text)
+    (root / "data").mkdir()
+    (root / "data" / "big.log").write_text(world.big_line * 5000)  # 500 KB
+    (world.base / "outside.txt").write_text("not yours")
+    world.file_root = str(root)
+    for n in range(count):
+        asked = ASKED[n % len(ASKED)] if n < len(ASKED) * 2 else rng.choice(ASKED)
+        view_file(str(root), asked.replace("/{root}", str(root.resolve())))

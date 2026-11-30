@@ -11,9 +11,9 @@ from dataclasses import dataclass, field, fields, is_dataclass, replace
 from pathlib import Path
 from typing import Any
 
-from semantic_os.annotate import Span
-from semantic_os.design import Design
-from semantic_os.rules import NOT_APPLICABLE, Rule, RunContext
+from espalier.annotate import Span
+from espalier.design import Design
+from espalier.rules import NOT_APPLICABLE, Rule, RunContext
 
 MAX_EXAMPLES = 3
 
@@ -496,7 +496,7 @@ def _flow_runs(design: Design, spans: list[Span], unordered: set[str] = frozense
 
 
 def _digest(value: Any, sort: bool = False) -> str:
-    from semantic_os.receipt import compact  # local import: receipt imports this module
+    from espalier.receipt import compact  # local import: receipt imports this module
 
     return _VOLATILE.sub("·", json.dumps(_normalize(compact(value, full=True), sort), sort_keys=True, default=str))
 

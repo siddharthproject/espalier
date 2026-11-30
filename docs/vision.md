@@ -31,11 +31,11 @@ and control what they build, at a higher level.
 AI-assisted building is the next step up, but it skipped the part that made earlier
 steps work: **a trustworthy layer that defines behavior and checks it**. Compilers are
 trusted because language semantics are precise and compilers are well tested. LLM output
-has neither guarantee. So in Semantic OS, the **checker takes the role that compiler
+has neither guarantee. So in Espalier, the **checker takes the role that compiler
 correctness played**. The implementation may differ every time it's generated. The
 behavior, checked against the model, must not.
 
-Semantic OS is the intermediate layer between hand-written code and vibe coding:
+Espalier is the intermediate layer between hand-written code and vibe coding:
 - You build from a high-level design that is **formal enough to check**.
 - The design stays **authoritative**: every change is checked against it.
 - What was built is always **explainable at the level you work at**, not only in files.
@@ -52,7 +52,7 @@ everyone.
 Different people understand a system through different views. An architect wants
 component and flow diagrams; a product manager wants features, behaviors and status; a
 security reviewer wants permissions and data flows. Today each person asks an agent to
-improvise these. In Semantic OS they are **projections of one model**: always current,
+improvise these. In Espalier they are **projections of one model**: always current,
 consistent with each other, and backed by evidence.
 
 The same applies to the product's own UI: **UX is an artifact, not hand-written code**.

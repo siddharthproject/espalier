@@ -1,31 +1,31 @@
-"""The ``sos`` command: work on a project's design, build it, and manage versions.
+"""The ``esp`` command: work on a project's design, build it, and manage versions.
 
-    sos init [DIR] --flow checkout --code src     start a project
-    sos studio                                    open the web studio
-    sos status                                    drafts, last checks, build, versions
-    sos show [--flow F]                           the draft design and what changed
-    sos ask "add a fraud check before approve"    change the draft in plain words
-    sos add-step "Notify customer" --after approve
-    sos rename approve "Approve refund"   |  sos remove review  |  sos connect a b [--label yes]
-    sos rule approve "never approves more than the charge"   (no step: a rule for the flow)
-    sos rename-id approve approve_refund  |  sos label fraud_check approve ok  |  sos mark fraud_check decision
-    sos flow accept_invite                        add a flow (a separate request)
-    sos brief | sos scaffold                      the contract for code | failing stubs for unwritten rules
-    sos undo | sos discard                        step back one edit | drop the whole draft
-    sos build [--agent claude|codex] [--handoff]  build the draft with Claude Code, Codex, or your own agent
-    sos build --check                             after a hand-off: check the agent's work
-    sos approve -m "why" | sos reject             record the checked build as a version (a commit), or not
-    sos versions | sos rollback N
+    esp init [DIR] --flow checkout --code src     start a project
+    esp studio                                    open the web studio
+    esp status                                    drafts, last checks, build, versions
+    esp show [--flow F]                           the draft design and what changed
+    esp ask "add a fraud check before approve"    change the draft in plain words
+    esp add-step "Notify customer" --after approve
+    esp rename approve "Approve refund"   |  esp remove review  |  esp connect a b [--label yes]
+    esp rule approve "never approves more than the charge"   (no step: a rule for the flow)
+    esp rename-id approve approve_refund  |  esp label fraud_check approve ok  |  esp mark fraud_check decision
+    esp flow accept_invite                        add a flow (a separate request)
+    esp brief | esp scaffold                      the contract for code | failing stubs for unwritten rules
+    esp undo | esp discard                        step back one edit | drop the whole draft
+    esp build [--agent claude|codex] [--handoff]  build the draft with Claude Code, Codex, or your own agent
+    esp build --check                             after a hand-off: check the agent's work
+    esp approve -m "why" | esp reject             record the checked build as a version (a commit), or not
+    esp versions | esp rollback N
 
 Lower layers (how each box works; mostly filled in by the agent, always checked the same way):
 
-    sos plan [--ask | --auto] [--handoff]        the agent fills in inner layers and decisions, no code
-    sos setup [claude|codex]                      give your own agent the contract, the guard and the sos tools
-    sos plan --check                             after a hand-off: check the plan
-    sos explain                                  your design, and what is inside each box, by who decided it
-    sos questions | sos answer 1 2 | sos answer 1 "ship what is in stock" | sos answer 1 --agent | --reject
-    sos keep "retries"                           make the agent's decision yours
-    sos decide "storage = Postgres" --step charge_card    state a lower-level decision yourself
+    esp plan [--ask | --auto] [--handoff]        the agent fills in inner layers and decisions, no code
+    esp setup [claude|codex]                      give your own agent the contract, the guard and the Espalier tools
+    esp plan --check                             after a hand-off: check the plan
+    esp explain                                  your design, and what is inside each box, by who decided it
+    esp questions | esp answer 1 2 | esp answer 1 "ship what is in stock" | esp answer 1 --agent | --reject
+    esp keep "retries"                           make the agent's decision yours
+    esp decide "storage = Postgres" --step charge_card    state a lower-level decision yourself
 
 ``--flow`` can be left out when the project has one flow.
 """
@@ -36,8 +36,8 @@ import json
 import sys
 from pathlib import Path
 
-from semantic_os.design import DesignError
-from semantic_os.workspace import Project, WorkspaceError
+from espalier.design import DesignError
+from espalier.workspace import Project, WorkspaceError
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -49,7 +49,7 @@ def main(argv: list[str] | None = None) -> int:
     try:
         return _run(args)
     except (WorkspaceError, DesignError) as exc:
-        print(f"sos: {exc}", file=sys.stderr)
+        print(f"esp: {exc}", file=sys.stderr)
         return 1
 
 
@@ -57,15 +57,15 @@ def _run(args: argparse.Namespace) -> int:
     if args.command == "init":
         project = Project.init(Path(args.dir), flow=args.flow, code=args.code)
         flow = project.flows()[0]
-        print(f"Started a Semantic OS project in {project.root}")
+        print(f"Started an Espalier project in {project.root}")
         print(f"  design: {project.design_path(flow).relative_to(project.root)}   code: {project.config['code']}/")
-        print("Next: `sos studio` to design in the browser, or `sos ask \"...\"` to describe the flow.")
+        print("Next: `esp studio` to design in the browser, or `esp ask \"...\"` to describe the flow.")
         return 0
     project = Project(_find_root(Path(args.project)))
     flow = _flow(project, getattr(args, "flow", None))
 
     if args.command == "studio":
-        from semantic_os.studio import serve
+        from espalier.studio import serve
         serve(project, port=args.port, open_browser=not args.no_browser)
         return 0
     if args.command == "status":
@@ -97,7 +97,7 @@ def _run(args: argparse.Namespace) -> int:
             print(f"Note: {project.last_edit_note}")
         _print_delta(before, after)
         _print_arrows(project, flow)
-        print(f"({len(after)} unbuilt change(s); `sos build` builds them)")
+        print(f"({len(after)} unbuilt change(s); `esp build` builds them)")
         return 0
     if args.command == "flow":
         new = project.new_flow(args.name)
@@ -138,7 +138,7 @@ def _run(args: argparse.Namespace) -> int:
             if state.status == "waiting_for_agent":
                 brief = project.state / "build" / "brief.md"
                 print(f"Brief written to {brief}.\nGive it to your coding agent, e.g. in Claude Code:\n"
-                      f"  Follow {brief.relative_to(project.root)}\nThen run `sos build --check`.")
+                      f"  Follow {brief.relative_to(project.root)}\nThen run `esp build --check`.")
                 return 0
         return _report_build(project, state)
     if args.command == "approve":
@@ -152,7 +152,7 @@ def _run(args: argparse.Namespace) -> int:
         return 0
     if args.command == "reject":
         project.reject()
-        print("Not approved. The agent's changes are still in your working tree; fix and `sos build --check` again.")
+        print("Not approved. The agent's changes are still in your working tree; fix and `esp build --check` again.")
         return 0
     if args.command == "plan":
         if args.check:
@@ -163,7 +163,7 @@ def _run(args: argparse.Namespace) -> int:
             if state["status"] == "waiting_for_agent":
                 brief = project.state / "plan" / "brief.md"
                 print(f"Plan brief written ({mode} mode). Give it to your coding agent, e.g. in Claude Code:\n"
-                      f"  Follow {brief.relative_to(project.root)}\nThen run `sos plan --check`.")
+                      f"  Follow {brief.relative_to(project.root)}\nThen run `esp plan --check`.")
                 return 0
         print(state.get("message", state["status"]))
         for note in state.get("notes", []):
@@ -173,15 +173,15 @@ def _run(args: argparse.Namespace) -> int:
             _print_questions(project)
         return 0 if state["status"] == "ready" else 1
     if args.command == "setup":
-        from semantic_os.connect import codex_hint, connect
+        from espalier.connect import codex_hint, connect
         for name in connect(project, args.agent):
             print(f"  wrote {name}")
         if args.agent == "claude":
             print("Claude Code in this folder now gets the guard (follows whether a plan or build is running), "
-                  "a Stop hook that runs the check, and the sos tools. Restart it to pick them up.")
+                  "a Stop hook that runs the check, and the Espalier tools. Restart it to pick them up.")
         else:
-            print("Codex reads the contract from AGENTS.md. Add the sos tools with:\n  " + codex_hint(project))
-            print("Codex has no tool hooks, so the fences are the checks after it finishes (`sos build --check`).")
+            print("Codex reads the contract from AGENTS.md. Add the Espalier tools with:\n  " + codex_hint(project))
+            print("Codex has no tool hooks, so the fences are the checks after it finishes (`esp build --check`).")
         return 0
     if args.command == "explain":
         _print_explain(project, args.flow)
@@ -194,7 +194,7 @@ def _run(args: argparse.Namespace) -> int:
         result = project.answer(args.ref, choice=" ".join(args.choice) or None, reject=args.reject, agent_decides=args.agent)
         print(f"{result['where']}: {result['note']} ({result['origin']}).")
         left = project.questions()
-        print(f"{len(left)} question(s) left." if left else "No questions left; `sos build` builds the design.")
+        print(f"{len(left)} question(s) left." if left else "No questions left; `esp build` builds the design.")
         return 0
     if args.command == "keep":
         result = project.keep(args.ref)
@@ -217,12 +217,12 @@ def _run(args: argparse.Namespace) -> int:
             for line in v.summary[:6]:
                 print(f"      {line}")
         if not project.versions():
-            print("No versions yet. `sos build` makes the first one.")
+            print("No versions yet. `esp build` makes the first one.")
         return 0
     if args.command == "rollback":
         foreign = project.foreign_commits(args.version)
         if foreign and not args.yes:
-            print(f"Rolling back to v{args.version} also undoes {len(foreign)} commit(s) made outside Semantic OS:")
+            print(f"Rolling back to v{args.version} also undoes {len(foreign)} commit(s) made outside Espalier:")
             for line in foreign[:10]:
                 print(f"  {line}")
             print("Re-run with --yes to go ahead.")
@@ -250,8 +250,8 @@ _EDITS = {
 
 
 def _parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="sos", description="Design, build and check software with Semantic OS.")
-    parser.add_argument("--project", default=".", help="project folder (default: here, or the nearest parent with semantic-os.json)")
+    parser = argparse.ArgumentParser(prog="esp", description="Design, build and check software with Espalier.")
+    parser.add_argument("--project", default=".", help="project folder (default: here, or the nearest parent with espalier.json)")
     sub = parser.add_subparsers(dest="command")
 
     p = sub.add_parser("init", help="start a project")
@@ -313,7 +313,7 @@ def _parser() -> argparse.ArgumentParser:
     with_flow("check", "check the code against the draft design now")
     p = sub.add_parser("build", help="build the draft (Claude Code by default)")
     p.add_argument("--handoff", action="store_true", help="write a brief for your own coding agent instead")
-    p.add_argument("--agent", choices=["claude", "codex", "handoff"], help="which agent builds (default: \"agent\" in semantic-os.json)")
+    p.add_argument("--agent", choices=["claude", "codex", "handoff"], help="which agent builds (default: \"agent\" in espalier.json)")
     p.add_argument("--check", action="store_true", help="after a hand-off: check and record a version")
     p.add_argument("--force", action="store_true", help="build even if the design did not change")
     p = sub.add_parser("approve", help="record the checked build as a version (a git commit)")
@@ -324,27 +324,27 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--ask", action="store_true", help="ask me about every decision")
     p.add_argument("--auto", action="store_true", help="decide everything, mark guesses about behavior as assumed")
     p.add_argument("--handoff", action="store_true", help="write a brief for your own agent instead of running Claude Code")
-    p.add_argument("--agent", choices=["claude", "codex", "handoff"], help="which agent plans (default: \"agent\" in semantic-os.json)")
+    p.add_argument("--agent", choices=["claude", "codex", "handoff"], help="which agent plans (default: \"agent\" in espalier.json)")
     p.add_argument("--check", action="store_true", help="after a hand-off: check the plan")
     with_flow("explain", "show your design and what is inside each box, by who decided it")
-    p = sub.add_parser("setup", help="give an agent you run yourself the contract, the guard and the sos tools")
+    p = sub.add_parser("setup", help="give an agent you run yourself the contract, the guard and the Espalier tools")
     p.add_argument("agent", nargs="?", default="claude", choices=["claude", "codex"])
     sub.add_parser("questions", help="list open questions from planning")
     p = sub.add_parser("answer", help="answer a question: an option number, your own words, --agent or --reject")
-    p.add_argument("ref", help="question number from `sos questions`, or words from its topic")
+    p.add_argument("ref", help="question number from `esp questions`, or words from its topic")
     p.add_argument("choice", nargs="*")
     p.add_argument("--agent", action="store_true", help="let the agent decide (accept its proposal as filled)")
     p.add_argument("--reject", action="store_true", help="none of these: the next plan must propose something else")
     p = sub.add_parser("keep", help="make one of the agent's decisions yours (stated)")
     p.add_argument("ref")
-    p = with_flow("decide", 'state a lower-level decision: sos decide "storage = Postgres" --step charge_card')
+    p = with_flow("decide", 'state a lower-level decision: esp decide "storage = Postgres" --step charge_card')
     p.add_argument("decision", nargs="+")
     p.add_argument("--step", help="the box it is about (default: the whole flow); --flow can name an inner layer")
     sub.add_parser("reject", help="don't record the checked build")
     sub.add_parser("versions", help="list built versions")
     p = sub.add_parser("rollback", help="go back to a built version (as a new version)")
     p.add_argument("version", type=int)
-    p.add_argument("--yes", action="store_true", help="go ahead even if it undoes commits made outside Semantic OS")
+    p.add_argument("--yes", action="store_true", help="go ahead even if it undoes commits made outside Espalier")
     p.add_argument("--force", action="store_true", help="roll back even if that version's checks now fail")
     return parser
 
@@ -371,7 +371,7 @@ def _report_build(project: Project, state) -> int:
                 print("  ⚠ Both the code and the checks for it changed: make sure the checks still say what the design says.")
             for name, diff in diffs.items():
                 print(f"\n--- {name}\n{diff.rstrip()}")
-        print("\nReview the receipt, then `sos approve -m \"why\"` to record a version (or `sos reject`).")
+        print("\nReview the receipt, then `esp approve -m \"why\"` to record a version (or `esp reject`).")
         return 0
     print(f"Build {state.status}. {state.message}")
     problems = project.state / "build" / "problems.md"
@@ -382,9 +382,9 @@ def _report_build(project: Project, state) -> int:
 
 def _find_root(start: Path) -> Path:
     for folder in [start.resolve(), *start.resolve().parents]:
-        if (folder / "semantic-os.json").exists():
+        if (folder / "espalier.json").exists() or (folder / "semantic-os.json").exists():
             return folder
-    raise WorkspaceError("not inside a Semantic OS project (no semantic-os.json here or above); run `sos init`")
+    raise WorkspaceError("not inside an Espalier project (no espalier.json here or above); run `esp init`")
 
 
 def _flow(project: Project, name: str | None) -> str:
@@ -460,7 +460,7 @@ def _explain_design(design, layers, indent: str) -> None:
             print(f"{indent}    ● {d.text()}   [{_ORIGIN_TAG[d.origin]}]")
         inner = layers.get(node)
         if inner is not None:
-            from semantic_os.layers import describe_origins
+            from espalier.layers import describe_origins
             print(f"{indent}  └─ inside ({describe_origins(inner)}):")
             _explain_design(inner, layers, indent + "     ")
 
@@ -474,7 +474,7 @@ def _print_questions(project: Project) -> bool:
         print(f"  {i}. {q['where']}: {q['topic']}?" + (f"  (agent proposes: {q['choice']})" if q["choice"] else ""))
         for j, option in enumerate(q["options"], 1):
             print(f"       {j}) {option}")
-    print('Answer: `sos answer N <option number or your own words>`, `sos answer N --agent` (let it decide), or --reject.')
+    print('Answer: `esp answer N <option number or your own words>`, `esp answer N --agent` (let it decide), or --reject.')
     return True
 
 
@@ -492,7 +492,7 @@ def _print_status(project: Project) -> None:
             print(f"  inner layers: {', '.join(layers)}")
     questions = project.questions()
     if questions:
-        print(f"\n{len(questions)} open question(s): `sos questions`")
+        print(f"\n{len(questions)} open question(s): `esp questions`")
     state = project.build_state()
     print(f"\nBuild: {state.status}" + (f" — {state.message}" if state.message else ""))
     latest = project.latest_version()

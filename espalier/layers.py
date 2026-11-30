@@ -15,8 +15,8 @@ from __future__ import annotations
 from dataclasses import dataclass, field
 from pathlib import Path
 
-from semantic_os.boundaries import DECISION_LIBRARIES, Boundaries
-from semantic_os.design import Decision, Design, DesignError, load_design
+from espalier.boundaries import DECISION_LIBRARIES, Boundaries
+from espalier.design import Decision, Design, DesignError, load_design
 
 
 def layer_files(design_path: Path, flow: str) -> list[Path]:

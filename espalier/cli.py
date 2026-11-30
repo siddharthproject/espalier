@@ -1,4 +1,4 @@
-"""Command line: ``python -m semantic_os check``.
+"""Command line: ``python -m espalier check``.
 
 Runs a harness that drives the annotated code with generated cases, then checks
 annotation coverage, flow conformance and behavior rules, and writes a receipt.
@@ -16,15 +16,15 @@ from pathlib import Path
 from types import ModuleType
 from typing import Any
 
-from semantic_os import annotate
-from semantic_os.boundaries import check_boundaries
-from semantic_os.checks import check_conformance, check_coverage, check_replay, check_rules, unexercised_edges
-from semantic_os.design import Design, load_design
-from semantic_os.layers import check_decisions, discover_layers, owned, parent_of, propagate_nondeterminism
-from semantic_os.receipt import (
+from espalier import annotate
+from espalier.boundaries import check_boundaries
+from espalier.checks import check_conformance, check_coverage, check_replay, check_rules, unexercised_edges
+from espalier.design import Design, load_design
+from espalier.layers import check_decisions, discover_layers, owned, parent_of, propagate_nondeterminism
+from espalier.receipt import (
     Receipt, apply_decisions, build_receipt, render_html, render_json, render_markdown, roll_up,
 )
-from semantic_os.rules import Rule, take_registered
+from espalier.rules import Rule, take_registered
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -41,14 +41,14 @@ def main(argv: list[str] | None = None) -> int:
 
     take_registered()
     if args.rules:
-        _load_module(args.rules, "sos_rules")
+        _load_module(args.rules, "esp_rules")
     rules = take_registered()
 
     world: Any = None
     spans: list[annotate.Span] = []
     again: list[annotate.Span] | None = None
     if args.harness:
-        harness = _load_module(args.harness, "sos_harness")
+        harness = _load_module(args.harness, "esp_harness")
         world, spans = _record(harness, args.cases, args.seed)
         if not args.no_replay:
             _, again = _record(harness, args.cases, args.seed)
@@ -113,7 +113,7 @@ def _record(harness: ModuleType, cases: int, seed: int) -> tuple[Any, list[annot
 
 
 def _parse_args(argv: list[str] | None) -> argparse.Namespace:
-    parser = argparse.ArgumentParser(prog="semantic_os")
+    parser = argparse.ArgumentParser(prog="espalier")
     sub = parser.add_subparsers(dest="command", required=True)
     check = sub.add_parser("check", help="check code against a design and write a receipt")
     check.add_argument("--design", type=Path, required=True, help="Mermaid flowchart (.mmd)")
@@ -122,7 +122,7 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     check.add_argument("--harness", type=Path, help="Python file with run(cases, seed)")
     check.add_argument("--cases", type=int, default=200)
     check.add_argument("--seed", type=int, default=1)
-    check.add_argument("--out", type=Path, default=Path("sos-out"))
+    check.add_argument("--out", type=Path, default=Path("esp-out"))
     check.add_argument("--no-replay", action="store_true", help="skip re-running the seed to check determinism")
     check.add_argument("-v", "--verbose", action="store_true", help="print the full receipt")
     return parser.parse_args(argv)

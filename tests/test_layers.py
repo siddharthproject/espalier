@@ -6,8 +6,8 @@ from pathlib import Path
 
 import pytest
 
-from semantic_os import annotate, node, override
-from semantic_os.workspace import Project, WorkspaceError
+from espalier import annotate, node, override
+from espalier.workspace import Project, WorkspaceError
 
 TOP = """%% flow: orders
 %% rule price: price is ten per item
@@ -21,7 +21,7 @@ LAYER = """%% flow: orders.save
 flowchart LR
     validate[Validate total] --> write[Write record]
 """
-CODE = '''from semantic_os import node
+CODE = '''from espalier import node
 
 DB = {{}}
 
@@ -48,7 +48,7 @@ def validate(total):
 def write(total):
 {write_body}    return {{"total": total}}
 '''
-RULES = '''from semantic_os import rule
+RULES = '''from espalier import rule
 
 @rule("orders.price", "price is ten per item")
 def ten(ctx):
@@ -61,7 +61,7 @@ def stores(ctx):
     return None if ctx.output == {"total": ctx.inputs["total"]} else "stored something else"
 '''
 HARNESS = '''import random
-from semantic_os import override
+from espalier import override
 from src.orders import place
 
 def run(cases, seed):

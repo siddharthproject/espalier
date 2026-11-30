@@ -9,7 +9,7 @@ from collections.abc import Callable
 from dataclasses import dataclass
 from typing import Any
 
-from semantic_os.annotate import Span
+from espalier.annotate import Span
 
 
 NOT_APPLICABLE = "__not_applicable__"

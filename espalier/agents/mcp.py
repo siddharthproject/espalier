@@ -1,4 +1,4 @@
-"""The sos tools for any agent that speaks MCP (Claude Code, Codex). Built from design/mcp.mmd.
+"""The Espalier tools for any agent that speaks MCP (Claude Code, Codex). Built from design/mcp.mmd.
 
 One JSON-RPC message in, at most one reply out. The tools act through a backend (the project),
 so the agent can check its own work and record decisions inside its loop, instead of learning
@@ -9,29 +9,29 @@ from __future__ import annotations
 import json
 from typing import Any, Protocol
 
-from semantic_os import choose, node
+from espalier import choose, node
 
 PROTOCOL_VERSION = "2025-06-18"
 AGENT_ORIGINS = ("filled", "assumed", "open")
 
 TOOLS: dict[str, dict[str, Any]] = {
-    "sos_brief": {
+    "esp_brief": {
         "description": "The current brief: what to build (or plan) and the contract the code must follow.",
         "inputSchema": {"type": "object", "properties": {}},
     },
-    "sos_check": {
+    "esp_check": {
         "description": "Check the code against the designs now. Returns pass/fail and every problem to fix.",
         "inputSchema": {"type": "object", "properties": {"flow": {"type": "string", "description": "one flow (default: all)"}}},
     },
-    "sos_explain": {
+    "esp_explain": {
         "description": "The user's design, and what is inside each box, by who decided it.",
         "inputSchema": {"type": "object", "properties": {"flow": {"type": "string"}}},
     },
-    "sos_questions": {
+    "esp_questions": {
         "description": "Open questions waiting for the user.",
         "inputSchema": {"type": "object", "properties": {}},
     },
-    "sos_record_decision": {
+    "esp_record_decision": {
         "description": ("Record a lower-level choice in a design (usually the box's inner layer). origin is filled "
                         "(an implementation detail), assumed (a guess the user would notice) or open (a question "
                         "for the user, with options). Only the user states things."),
@@ -99,9 +99,9 @@ def kind(message: dict) -> str:
 def initialize(message: dict) -> dict:
     asked = (message.get("params") or {}).get("protocolVersion")
     return {"protocolVersion": asked or PROTOCOL_VERSION, "capabilities": {"tools": {}},
-            "serverInfo": {"name": "semantic-os", "version": "0.1"},
-            "instructions": "Semantic OS: check your work against the designs (sos_check) before you finish; "
-                            "record lower-level choices with sos_record_decision; never edit the user's own designs."}
+            "serverInfo": {"name": "espalier", "version": "0.1"},
+            "instructions": "Espalier: check your work against the designs (esp_check) before you finish; "
+                            "record lower-level choices with esp_record_decision; never edit the user's own designs."}
 
 
 @node("mcp.list_tools")
@@ -115,17 +115,17 @@ def call_tool(message: dict, backend: Backend) -> dict:
     name = params.get("name")
     args = params.get("arguments") or {}
     if name not in TOOLS:
-        return _result(f"unknown tool {name!r}; the sos tools are {', '.join(TOOLS)}", error=True)
+        return _result(f"unknown tool {name!r}; the Espalier tools are {', '.join(TOOLS)}", error=True)
     if not isinstance(args, dict):
         return _result("arguments must be an object", error=True)
     try:
-        if name == "sos_brief":
+        if name == "esp_brief":
             return _result(backend.brief())
-        if name == "sos_check":
+        if name == "esp_check":
             return _check_result(backend.check(args.get("flow")))
-        if name == "sos_explain":
+        if name == "esp_explain":
             return _result(backend.explain(args.get("flow")))
-        if name == "sos_questions":
+        if name == "esp_questions":
             questions = backend.questions()
             return _result(json.dumps(questions, indent=2) if questions else "No open questions.")
         missing = [k for k in ("flow", "topic", "choice") if not str(args.get(k) or "").strip()]

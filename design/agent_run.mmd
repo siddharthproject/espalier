@@ -1,16 +1,16 @@
 %% flow: agent_run
 %% rule: never starts Claude Code or Codex without the fences for its stage (plan or build)
-%% rule write_contract: keeps your own text in CLAUDE.md and AGENTS.md and replaces only the Semantic OS section
+%% rule write_contract: keeps your own text in CLAUDE.md and AGENTS.md and replaces only the Espalier section
 %% rule pick_agent: uses the agent the project names; an unknown agent is refused
 %% rule fence_claude: a plan may write only under the design folder; a build may not edit your own layer
-%% rule fence_codex: Codex is sandboxed to the project folder and gets the sos tools
+%% rule fence_codex: Codex is sandboxed to the project folder and gets the Espalier tools
 %% rule hand_off: hand-off never starts a process
 %% decision pick_agent: agents = claude, codex, handoff (stated)
 %% decision: fences = checked again after every run, whichever agent ran (stated)
 flowchart LR
     write_contract[Write the agent contract] --> pick_agent{Which agent?}
-    pick_agent -->|claude| fence_claude[Fence Claude Code: guard hook, stop hook, sos tools]
-    pick_agent -->|codex| fence_codex[Fence Codex: sandbox, sos tools]
+    pick_agent -->|claude| fence_claude[Fence Claude Code: guard hook, stop hook, Espalier tools]
+    pick_agent -->|codex| fence_codex[Fence Codex: sandbox, Espalier tools]
     pick_agent -->|handoff| hand_off[Wait for your own agent]
     fence_claude --> launch[Run the agent on the brief]
     fence_codex --> launch

@@ -1,7 +1,7 @@
-# Semantic OS
+# Espalier
 
 Research prototype of a semantic programming paradigm: you design at a high level
-(a flowchart, behavior rules), coding agents write the code, and Semantic OS checks
+(a flowchart, behavior rules), coding agents write the code, and Espalier checks
 that the code follows the design, then shows the evidence on your own diagram.
 
 **Start here:** [docs/wireframe-v0.md](docs/wireframe-v0.md), the first end-to-end
@@ -12,7 +12,7 @@ slice, run against kaiju-memory's real retrieval pipeline.
 ```bash
 export PYTHONPATH=$PWD:$HOME/projects/kaiju-memory-sos
 PY=$HOME/projects/kaiju-memory/.venv/bin/python
-$PY -m semantic_os check --design examples/kaiju/design/retrieval.mmd \
+$PY -m espalier check --design examples/kaiju/design/retrieval.mmd \
   --code ~/projects/kaiju-memory-sos/kaiju_memory \
   --rules examples/kaiju/rules.py --harness examples/kaiju/harness.py -v
 PYTHONPATH=. $PY -m pytest -q tests

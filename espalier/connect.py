@@ -1,11 +1,11 @@
-"""Glue between running agents and a project: the hook and tool-server entry points, and `sos setup`.
+"""Glue between running agents and a project: the hook and tool-server entry points, and `esp setup`.
 
-The checked logic lives in ``semantic_os.agents`` (designed in design/*.mmd). This module only
+The checked logic lives in ``espalier.agents`` (designed in design/*.mmd). This module only
 reads stdin, writes stdout or stderr, and sets exit codes, the way each harness expects:
 
-- ``python -m semantic_os guard``: Claude Code PreToolUse hook. Exit 2 blocks the call.
-- ``python -m semantic_os stop-check``: Claude Code Stop hook. Exit 2 sends the agent back to work.
-- ``python -m semantic_os mcp``: the sos tool server (MCP over stdio, one JSON message per line).
+- ``python -m espalier guard``: Claude Code PreToolUse hook. Exit 2 blocks the call.
+- ``python -m espalier stop-check``: Claude Code Stop hook. Exit 2 sends the agent back to work.
+- ``python -m espalier mcp``: the esp tool server (MCP over stdio, one JSON message per line).
 """
 from __future__ import annotations
 
@@ -19,15 +19,15 @@ import tempfile
 from pathlib import Path
 from typing import Any
 
-from semantic_os.agents import guard, handle
-from semantic_os.design import DesignError
-from semantic_os.workspace import Project, WorkspaceError
+from espalier.agents import guard, handle
+from espalier.design import DesignError
+from espalier.workspace import Project, WorkspaceError
 
 MAX_STOP_ATTEMPTS = 3
 
 
 class ProjectBackend:
-    """What the sos tools act on: a real project."""
+    """What the Espalier tools act on: a real project."""
 
     def __init__(self, project: Project) -> None:
         self.project = project
@@ -47,7 +47,7 @@ class ProjectBackend:
                 "headline": "; ".join(f"{f}: {r.get('headline', '')}" for f, r in results.items())}
 
     def explain(self, flow: str | None) -> str:
-        from semantic_os.commands import _print_explain
+        from espalier.commands import _print_explain
         out = io.StringIO()
         with contextlib.redirect_stdout(out):
             _print_explain(self.project, flow)
@@ -101,7 +101,7 @@ def run_stop_check(stage: str, root: Path) -> int:
         _attempts(payload, reset=True)
         return 0
     if _attempts(payload, bump=True) > MAX_STOP_ATTEMPTS:
-        print(f"Semantic OS: still failing after {MAX_STOP_ATTEMPTS} attempts; stopping anyway.", file=sys.stderr)
+        print(f"Espalier: still failing after {MAX_STOP_ATTEMPTS} attempts; stopping anyway.", file=sys.stderr)
         return 0
     what = "The designs do not parse" if stage == "plan" else "The code does not match its design yet"
     print(f"{what}. Fix these, then finish again (or say in your final message why you can't):\n"
@@ -110,11 +110,11 @@ def run_stop_check(stage: str, root: Path) -> int:
 
 
 def connect(project: Project, agent: str) -> list[str]:
-    """Give an agent you run yourself the guard and the sos tools (the stage is read from the project)."""
+    """Give an agent you run yourself the guard and the Espalier tools (the stage is read from the project)."""
     python = sys.executable
-    sos = f"{shlex.quote(python)} -m semantic_os"
+    esp = f"{shlex.quote(python)} -m espalier"
     where = f"--root {shlex.quote(str(project.root))}"
-    from semantic_os.agents.agent_run import write_contract
+    from espalier.agents.agent_run import write_contract
     written = [*write_contract(str(project.root), project.config["designs"])]
     if agent == "claude":
         settings_path = project.root / ".claude" / "settings.json"
@@ -122,23 +122,24 @@ def connect(project: Project, agent: str) -> list[str]:
         hooks = settings.setdefault("hooks", {})
         for event, entry in (
             ("PreToolUse", {"matcher": "Write|Edit|MultiEdit|NotebookEdit|Bash", "hooks": [
-                {"type": "command", "command": f"{sos} guard --stage auto {where} --designs {shlex.quote(project.config['designs'])}"}]}),
-            ("Stop", {"hooks": [{"type": "command", "command": f"{sos} stop-check --stage auto {where}"}]}),
+                {"type": "command", "command": f"{esp} guard --stage auto {where} --designs {shlex.quote(project.config['designs'])}"}]}),
+            ("Stop", {"hooks": [{"type": "command", "command": f"{esp} stop-check --stage auto {where}"}]}),
         ):
-            kept = [e for e in hooks.get(event, []) if "semantic_os" not in json.dumps(e)]
+            kept = [e for e in hooks.get(event, []) if not any(n in json.dumps(e) for n in ("espalier", "semantic_os"))]
             hooks[event] = [*kept, entry]
         settings_path.parent.mkdir(parents=True, exist_ok=True)
         settings_path.write_text(json.dumps(settings, indent=2) + "\n")
         mcp_path = project.root / ".mcp.json"
         mcp = json.loads(mcp_path.read_text()) if mcp_path.exists() else {}
-        mcp.setdefault("mcpServers", {})["sos"] = {"command": python, "args": ["-m", "semantic_os", "mcp", *shlex.split(where)]}
+        mcp.setdefault("mcpServers", {}).pop("sos", None)  # the server's name before the rename
+        mcp["mcpServers"]["espalier"] = {"command": python, "args": ["-m", "espalier", "mcp", *shlex.split(where)]}
         mcp_path.write_text(json.dumps(mcp, indent=2) + "\n")
         written += [".claude/settings.json", ".mcp.json"]
     return written
 
 
 def codex_hint(project: Project) -> str:
-    return (f"codex mcp add sos -- {shlex.quote(sys.executable)} -m semantic_os mcp --root {shlex.quote(str(project.root))}")
+    return (f"codex mcp add espalier -- {shlex.quote(sys.executable)} -m espalier mcp --root {shlex.quote(str(project.root))}")
 
 
 def _payload() -> dict[str, Any]:
@@ -152,7 +153,7 @@ def _payload() -> dict[str, Any]:
 
 
 def _attempts(payload: dict[str, Any], bump: bool = False, reset: bool = False) -> int:
-    path = Path(tempfile.gettempdir()) / f"semantic-os-stop-{payload.get('session_id', 'default')}.count"
+    path = Path(tempfile.gettempdir()) / f"espalier-stop-{payload.get('session_id', 'default')}.count"
     if reset:
         path.unlink(missing_ok=True)
         return 0
@@ -174,7 +175,7 @@ def _resolve_stage(stage: str, project: Project) -> str:
 
 
 def main(argv: list[str]) -> int:
-    parser = argparse.ArgumentParser(prog="python -m semantic_os")
+    parser = argparse.ArgumentParser(prog="python -m espalier")
     sub = parser.add_subparsers(dest="command", required=True)
     for name in ("guard", "stop-check", "mcp"):
         p = sub.add_parser(name)

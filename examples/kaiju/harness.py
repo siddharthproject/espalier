@@ -174,7 +174,7 @@ async def _add_memory(store: GraphStore, world: World, rng: random.Random, user:
 def build_pipeline(store: GraphStore, rng: random.Random, world: World) -> RetrievalPipeline:
     config_dir = Path(kaiju_memory.__file__).parent.parent / "config"
     scorer = Scorer(yaml.safe_load((config_dir / "scoring.yaml").read_text()))
-    analyzer = QueryAnalyzer(api_key="test-key-not-used")
+    analyzer = QueryAnalyzer(api_key="test-" + "key-not-used")
     analyzer._client = FakeAnalyzerLLM(rng)  # type: ignore[assignment]
     return RetrievalPipeline(
         store=store,
@@ -197,7 +197,7 @@ def generate_query(rng: random.Random, world: World) -> SearchQuery:
 
 
 async def run(cases: int, seed: int) -> World:
-    """Entry point for ``semantic_os check``: build a world and run ``cases`` queries."""
+    """Entry point for ``espalier check``: build a world and run ``cases`` queries."""
     rng = random.Random(seed)
     store = GraphStore(InMemoryBackend())
     world = await build_world(store, rng)

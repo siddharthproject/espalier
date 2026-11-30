@@ -165,33 +165,33 @@ running example's "stalled deals" screen traced through it.
 
 ## Direction: works with existing coding agents
 
-Semantic OS is not a new coding agent and does not replace Claude Code or Codex. It is
+Espalier is not a new coding agent and does not replace Claude Code or Codex. It is
 the layer around them:
 
-1. The user works in the Semantic OS interface (views, model edits, behaviors).
-2. A coding agent (Claude Code, Codex, or the user's own LLM) connects to Semantic OS,
+1. The user works in the Espalier interface (views, model edits, behaviors).
+2. A coding agent (Claude Code, Codex, or the user's own LLM) connects to Espalier,
    reads the model change, and builds it.
-3. The Semantic OS checker compiles and checks the result against the model.
+3. The Espalier checker compiles and checks the result against the model.
 4. If the result doesn't match, the failures go back to the agent, which fixes them.
 5. When it passes, the user gets a receipt of how it was built and what was checked.
 
 Likely shape: a local core service (model store, checker, receipts, event store) that
 agents connect to over MCP, plus a web UI that can also run embedded in an editor. Open
 questions: whether the UI should be a standalone web app, an editor extension, or both;
-how agents are driven (agent pulls tasks, or Semantic OS pushes them); and how
-bring-your-own-LLM works when Semantic OS itself needs model calls (for example, judged
+how agents are driven (agent pulls tasks, or Espalier pushes them); and how
+bring-your-own-LLM works when Espalier itself needs model calls (for example, judged
 behavior checks).
 
 ## Building it with itself
 
-Research and building run together. Semantic OS is described in its own format from the
+Research and building run together. Espalier is described in its own format from the
 start, and we use each version of the system to build the next one. How easy or painful
 that is becomes the main evidence about the user experience.
 
 **Wireframe first.** Start with a crude end-to-end skeleton that has every part present
 but none of them good: a model format, a loader, one view, a simulated compile step,
 events tied to node IDs, and one behavior check. Then use that wireframe to build
-everything else, both extensions to Semantic OS itself and other systems such as the
+everything else, both extensions to Espalier itself and other systems such as the
 CRM. Each problem we hit becomes a change to the wireframe, and the change is itself
 made through the wireframe.
 
@@ -212,7 +212,7 @@ what the compiler must be told and what it has to guess.
 directly, record it in `docs/dogfood-log.md`: what we tried, what got in the way, and
 what we did instead. This log is the raw material for the UX decisions.
 
-**Two examples, not one.** Semantic OS is a developer tool. It has little durable
+**Two examples, not one.** Espalier is a developer tool. It has little durable
 business data, few roles, and no end users with restricted access, so it tests Tracks 1
 and 2 well but Track 3 poorly. The CRM slice stays as the second example, to cover
 permissions, durable state and generated UI.

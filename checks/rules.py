@@ -3,10 +3,10 @@ import json
 import os
 from pathlib import Path
 
-from semantic_os import NOT_APPLICABLE, rule
+from espalier import NOT_APPLICABLE, rule
 
-BEGIN_MARK = "<!-- semantic-os:begin"
-END_MARK = "<!-- semantic-os:end -->"
+BEGIN_MARK = "<!-- espalier:begin"
+END_MARK = "<!-- espalier:end -->"
 FENCED = ("claude", "codex")
 
 
@@ -27,7 +27,7 @@ def _fence_problems(agent, stage, root, args):
         if not hooks.get("Stop"):
             return "no Stop hook running the check"
         if not _flags(args, "--mcp-config"):
-            return "no sos tools (--mcp-config)"
+            return "no Espalier tools (--mcp-config)"
         return ""
     if "--sandbox" not in args or _flags(args, "--sandbox")[0] != "workspace-write":
         return "not sandboxed to the workspace"
@@ -64,7 +64,7 @@ def _without_section(text):
     return text[:start] + (text[end + len(END_MARK):] if end >= 0 else "")
 
 
-@rule("agent_run.write_contract", "keeps your own text in CLAUDE.md and AGENTS.md and replaces only the Semantic OS section")
+@rule("agent_run.write_contract", "keeps your own text in CLAUDE.md and AGENTS.md and replaces only the Espalier section")
 def keeps_user_text(ctx):
     root = ctx.inputs["root"]
     seeds = ctx.world.contract_seed[root]
@@ -74,7 +74,7 @@ def keeps_user_text(ctx):
             return f"{name} was not written"
         text = path.read_text()
         if text.count(BEGIN_MARK) != 1 or text.count(END_MARK) != 1:
-            return f"{name} has {text.count(BEGIN_MARK)} Semantic OS sections"
+            return f"{name} has {text.count(BEGIN_MARK)} Espalier sections"
         if "old contract from an earlier version" in text:
             return f"{name} still has the old section"
         if " ".join(_without_section(text).split()) != " ".join(seeds[name].split()):
@@ -110,7 +110,7 @@ def claude_fenced(ctx):
     return f"no guard hook for writes in stage {stage} with designs {designs}: {entries}"
 
 
-@rule("agent_run.fence_codex", "Codex is sandboxed to the project folder and gets the sos tools")
+@rule("agent_run.fence_codex", "Codex is sandboxed to the project folder and gets the Espalier tools")
 def codex_fenced(ctx):
     if ctx.failed:
         return "could not build the fences"
@@ -118,8 +118,8 @@ def codex_fenced(ctx):
     problem = _fence_problems("codex", ctx.inputs["stage"], ctx.inputs["root"], args)
     if problem:
         return problem
-    if not any(a.startswith("mcp_servers.sos.command=") for a in _flags(args, "-c")):
-        return "no sos tool server configured (-c mcp_servers.sos.command=...)"
+    if not any(a.startswith("mcp_servers.espalier.command=") for a in _flags(args, "-c")):
+        return "no Espalier tool server configured (-c mcp_servers.espalier.command=...)"
     return None
 
 
@@ -163,7 +163,7 @@ def _stage(ctx):
     if stage != "auto":
         return stage
     root = Path(ctx.inputs["root"])
-    plan, build = root / ".semantic-os/plan/state.json", root / ".semantic-os/build/state.json"
+    plan, build = root / ".espalier/plan/state.json", root / ".espalier/build/state.json"
     if plan.exists() and json.loads(plan.read_text())["status"] in ("running", "waiting_for_agent"):
         return "plan"
     if build.exists() and json.loads(build.read_text())["status"] in ("running", "waiting_for_agent", "failed"):
@@ -220,12 +220,12 @@ def build_fence(ctx):
     return None if not ctx.output.allow else f"building allowed an edit to your own layer: {rel}"
 
 
-@rule("guard", "writes outside the project, or to Semantic OS's own state, are denied while a plan or build runs")
+@rule("guard", "writes outside the project, or to Espalier's own state, are denied while a plan or build runs")
 def outside_denied(ctx):
     if _stage(ctx) == "idle":
         return NOT_APPLICABLE
     rel, inside = _written(ctx)
-    if rel is None or (inside and not rel.split(os.sep)[0] == ".semantic-os"):
+    if rel is None or (inside and not rel.split(os.sep)[0] == ".espalier"):
         return NOT_APPLICABLE
     return None if not ctx.output.allow else f"allowed a write to {rel}"
 
@@ -292,7 +292,7 @@ def call_never_crashes(ctx):
 def never_stated(ctx):
     params = ctx.inputs["message"].get("params") or {}
     args = params.get("arguments")
-    if params.get("name") != "sos_record_decision" or not isinstance(args, dict) or ctx.failed or ctx.output.get("isError"):
+    if params.get("name") != "esp_record_decision" or not isinstance(args, dict) or ctx.failed or ctx.output.get("isError"):
         return NOT_APPLICABLE
     entries = [e for e in ctx.world.backend.recorded if e["topic"] == args.get("topic") and e["flow"] == args.get("flow")]
     if not entries:
@@ -306,7 +306,7 @@ def never_stated(ctx):
     return None
 
 
-@rule("mcp.list_tools", "lists exactly the sos tools call_tool can run")
+@rule("mcp.list_tools", "lists exactly the Espalier tools call_tool can run")
 def lists_runnable(ctx):
     if ctx.failed:
         return "list failed"
@@ -316,3 +316,74 @@ def lists_runnable(ctx):
         return f"listed {sorted(listed)}, runnable {sorted(ctx.world.runnable)}"
     bad = [t["name"] for t in tools if t.get("inputSchema", {}).get("type") != "object" or not t.get("description")]
     return None if not bad else f"tools without a description or object schema: {bad}"
+
+
+# --- file_view -----------------------------------------------------------------------
+
+def _shown(ctx):
+    return not ctx.failed and not ctx.output.error
+
+
+def _real(ctx):
+    root = os.path.realpath(ctx.inputs["root"])
+    asked = ctx.inputs["asked"]
+    full = os.path.realpath(asked if os.path.isabs(asked) else os.path.join(root, asked.lstrip("/")))
+    return root, full, os.path.relpath(full, root)
+
+
+@rule("file_view", "never shows a file outside the project")
+def inside_only(ctx):
+    root, full, rel = _real(ctx)
+    if not rel.startswith(".."):
+        return NOT_APPLICABLE
+    return None if not _shown(ctx) else f"showed {full}, outside {root}"
+
+
+@rule("file_view", "never shows Espalier's own state, except receipts, briefs and the build log")
+def private_state(ctx):
+    _, _, rel = _real(ctx)
+    if not rel.startswith(".espalier" + os.sep):
+        return NOT_APPLICABLE
+    rest = rel.split(os.sep, 1)[1]
+    may = rest.startswith("receipts" + os.sep) or rest in ("build/brief.md", "build/log.txt", "build/problems.md", "plan/brief.md")
+    if may:
+        return NOT_APPLICABLE
+    return None if not _shown(ctx) else f"showed private state {rel}"
+
+
+SECRETS = (".env", "config/prod.yaml", "notes/keys.txt")
+
+
+@rule("file_view", "never shows a file that looks like it holds a secret")
+def no_secrets(ctx):
+    _, _, rel = _real(ctx)
+    if rel not in SECRETS:
+        return NOT_APPLICABLE
+    if _shown(ctx):
+        return f"showed {rel}, which holds a secret"
+    return None if "secret" in ctx.output.error else f"refused {rel} without saying it looks like a secret"
+
+
+@rule("file_view.read", "shows at most 400 KB of a file and says when it cut the rest")
+def size_cap(ctx):
+    if ctx.failed:
+        return "reading failed"
+    view = ctx.output
+    size = os.path.getsize(os.path.join(ctx.world.file_root, ctx.inputs["where"].path))
+    if len(view.text.encode()) > 400_000:
+        return f"showed {len(view.text.encode())} bytes"
+    if size > 400_000 and not view.truncated:
+        return f"cut a {size}-byte file without saying so"
+    if size <= 400_000 and (view.truncated or len(view.text.encode()) != size):
+        return f"a {size}-byte file came back as {len(view.text.encode())} bytes (truncated={view.truncated})"
+    return None
+
+
+@rule("file_view.refuse", "a refusal says why, without showing any of the file")
+def refusal(ctx):
+    if ctx.failed:
+        return "refusing failed"
+    view = ctx.output
+    if view.text:
+        return f"a refusal carried {len(view.text)} characters of the file"
+    return None if view.error and ": " in view.error and len(view.error) > 30 else f"no reason given: {view.error!r}"

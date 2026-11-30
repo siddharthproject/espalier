@@ -3,7 +3,7 @@
 %% rule: with no plan or build running, nothing is denied
 %% rule: while planning, writes outside the design folder are denied, and so are shell commands
 %% rule: while building, edits to your own layer (the top-level designs) are denied
-%% rule: writes outside the project, or to Semantic OS's own state, are denied while a plan or build runs
+%% rule: writes outside the project, or to Espalier's own state, are denied while a plan or build runs
 %% rule deny: a denial says why, in words the agent can act on
 flowchart LR
     read_event[Read the tool call] --> target[Find the file it would write]
