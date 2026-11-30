@@ -377,7 +377,7 @@ function renderChanges(){
     ${others.length?`<p class="small muted">Other flows with changes: ${others.map(esc).join(", ")}. A build includes them.</p>`:""}
     <div class="row">
       <button class="primary" id="buildbtn" ${running?"disabled":""}>${S.versions.length?"Build changes":"Build it"}</button>
-      <select id="mode" title="Who writes the code"><option value="claude">with Claude Code</option><option value="handoff">hand off to my agent</option></select>
+      <select id="mode" title="Who writes the code"><option value="claude">with Claude Code</option><option value="codex">with Codex</option><option value="handoff">hand off to my agent</option></select>
       <button id="undo">Undo edit</button>
       ${f.built && f.changes.length?`<button class="danger" id="discard">Discard draft</button>`:""}
     </div>${planControls()}`;

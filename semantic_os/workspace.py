@@ -33,6 +33,7 @@ from datetime import UTC, datetime
 from pathlib import Path
 from typing import Any
 
+from semantic_os.agents.agent_run import AGENTS, AgentError, AgentRun, run_agent
 from semantic_os.design import (
     Decision, Design, DesignError, DesignRule, diff_designs, diff_mermaid, parse_design, render_mermaid, slug,
 )
@@ -54,8 +55,9 @@ DEFAULTS: dict[str, Any] = {
     "harness": "checks/harness.py",
     "cases": 100,
     "python": "",  # interpreter for checks; empty = the one running Semantic OS
-    "agent": "claude",  # "claude" runs Claude Code headless; "handoff" waits for your own agent
+    "agent": "claude",  # "claude" or "codex" run headless, fenced; "handoff" waits for your own agent
     "agent_model": "",
+    "agent_args": {},  # per agent, a base command replacing the default, e.g. {"codex": ["codex", "exec", "--full-auto"]}
     "max_rounds": 3,
 }
 
@@ -371,8 +373,10 @@ class Project:
         return {flow: changes for flow in self.designs() if (changes := self.changes(flow))}
 
     def start_build(self, mode: str | None = None, wait: bool = False) -> BuildState:
-        """Hand the draft to a coding agent. ``mode`` is 'claude' or 'handoff'."""
+        """Hand the draft to a coding agent. ``mode`` is 'claude', 'codex' or 'handoff'."""
         mode = mode or self.config["agent"]
+        if mode not in AGENTS:
+            raise WorkspaceError(f"unknown agent {mode!r}; use one of {', '.join(AGENTS)}")
         if self.build_state().status in ("running", "checking"):
             raise WorkspaceError("a build is already running")
         if self.plan_state().get("status") in ("running", "waiting_for_agent"):
@@ -396,6 +400,7 @@ class Project:
         if preexisting:
             self._log(f"[{_now()}] already changed before the build started (they will be part of it): {', '.join(preexisting)}")
         if mode == "handoff":
+            self._run_agent(brief.read_text(), "build", "handoff")  # writes the contract only
             return self._set_build(
                 status="waiting_for_agent",
                 message=f"Ask your coding agent to follow {brief.relative_to(self.root)}, then press Check.",
@@ -441,7 +446,7 @@ class Project:
         code = self.config["code"].rstrip("/") + "/"
         designs = self.config["designs"].rstrip("/") + "/"
         checks = [self.config["rules"], self.config["harness"]]
-        known = lambda f: (f.startswith((code, designs)) or f in checks or f in (CONFIG_FILE, ".gitignore"))  # noqa: E731
+        known = lambda f: (f.startswith((code, designs)) or f in checks or f in (CONFIG_FILE, ".gitignore", *AGENT_FILES))  # noqa: E731
         diffs = {f: self._file_diff(f) for f in files if f in checks}
         return {
             "checks_diff": diffs,
@@ -497,8 +502,9 @@ class Project:
             for round_ in range(1, int(self.config["max_rounds"]) + 1):
                 self._set_build(status="running", round=round_)
                 brief = self.write_brief(problems)
-                self._log(f"[{_now()}] round {round_}: Claude Code is building from {brief.relative_to(self.root)}")
-                self._run_claude(brief.read_text())
+                agent = self.build_state().mode
+                self._log(f"[{_now()}] round {round_}: {_AGENT_NAMES.get(agent, agent)} is building from {brief.relative_to(self.root)}")
+                self._run_agent(brief.read_text(), "build", agent)
                 self._log(f"[{_now()}] round {round_}: checking")
                 state = self.finish_build()
                 if state.status == "ready":
@@ -509,20 +515,15 @@ class Project:
             self._log(f"[{_now()}] error: {exc}")
             self._set_build(status="error", message=str(exc))
 
-    def _run_claude(self, prompt: str, tools: str = "Read,Edit,Write,Glob,Grep") -> None:
-        args = ["claude", "-p", "--permission-mode", "acceptEdits", "--tools", tools, "--output-format", "text"]
-        if self.config.get("agent_model"):
-            args += ["--model", self.config["agent_model"]]
-        proc = subprocess.Popen(args, cwd=self.root, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, text=True)
-        assert proc.stdin and proc.stdout
-        proc.stdin.write(prompt)
-        proc.stdin.close()
-        tail: list[str] = []
-        for line in proc.stdout:
-            self._log(line)
-            tail = [*tail[-20:], line]
-        if proc.wait() != 0:
-            raise WorkspaceError(_agent_failure(proc.returncode, "".join(tail)))
+    def _run_agent(self, prompt: str, stage: str, agent: str) -> AgentRun:
+        """Run an agent through the middle layer (semantic_os.agents, built from design/agent_run.mmd):
+        the contract, the fences for this stage, then the agent on the brief."""
+        try:
+            return run_agent(str(self.root), agent, stage, prompt, designs=self.config["designs"].rstrip("/"),
+                             python=self.config.get("python") or sys.executable, agent_args=self.config.get("agent_args") or {},
+                             model=self.config.get("agent_model") or "", log_path=str(self.state / "build" / "log.txt"))
+        except AgentError as exc:
+            raise WorkspaceError(_agent_failure(agent, str(exc))) from exc
 
     def write_brief(self, problems: str | None) -> Path:
         path = self.state / "build" / "brief.md"
@@ -572,11 +573,13 @@ class Project:
     def start_plan(self, mode: str = "mixed", agent: str | None = None, wait: bool = False) -> dict[str, Any]:
         """Ask the agent to fill in how each box works: inner layers and decisions, but no code.
 
-        ``mode`` is 'ask', 'mixed' or 'auto' (see PLAN_MODES). ``agent`` is 'claude' or 'handoff'.
+        ``mode`` is 'ask', 'mixed' or 'auto' (see PLAN_MODES). ``agent`` is 'claude', 'codex' or 'handoff'.
         """
         if mode not in PLAN_MODES:
             raise WorkspaceError(f"plan mode must be one of {', '.join(PLAN_MODES)}")
         agent = agent or self.config["agent"]
+        if agent not in AGENTS:
+            raise WorkspaceError(f"unknown agent {agent!r}; use one of {', '.join(AGENTS)}")
         if self.build_state().status in ("running", "checking"):
             raise WorkspaceError("a build is running; wait for it before planning")
         before = {d: self.draft_text(d) for d in self.designs()}
@@ -586,12 +589,13 @@ class Project:
         state = self._set_plan(status="running", mode=mode, agent=agent, started_at=_now(), message="",
                                code_before=self._dirty_code(), notes=[])
         if agent == "handoff":
+            self._run_agent(brief.read_text(), "plan", "handoff")  # writes the contract only
             return self._set_plan(status="waiting_for_agent", message=(
                 f"Ask your coding agent to follow {brief.relative_to(self.root)}, then press Check plan "
                 "(`sos plan --check`)."))
         def run() -> None:
             try:
-                self._run_claude(brief.read_text(), tools="Read,Write,Edit,Glob,Grep")
+                self._run_agent(brief.read_text(), "plan", agent)
                 self.finish_plan()
             except Exception as exc:  # noqa: BLE001
                 self._set_plan(status="failed", message=str(exc))
@@ -775,6 +779,27 @@ class Project:
             design.decisions.append(Decision(local, topic.strip(), choice.strip(), "stated"))
         self.save_draft(flow, render_mermaid(design), note=f"decided {topic}: {choice}")
         return {"id": f"{flow}|{key}", "topic": topic, "choice": choice, "origin": "stated"}
+
+    def record_decision(self, flow: str, topic: str, choice: str, step: str | None = None, origin: str = "filled",
+                        options: list[str] | None = None) -> dict[str, Any]:
+        """An agent records a lower-level choice (from the sos tools). Never *stated*, and it may not
+        overwrite a decision you stated."""
+        if origin not in ("filled", "assumed", "open"):
+            raise WorkspaceError(f"an agent records decisions as filled, assumed or open, not {origin!r}; only you state things")
+        design = self.draft(flow)
+        local = _find(design, step) if step else None
+        key = f"{local or ''}/{slug(topic)}"
+        existing = next((d for d in design.decisions if d.key == key), None)
+        if existing and existing.origin == "stated":
+            raise WorkspaceError(f"'{topic}' was stated by the user ({existing.choice}); follow it, or ask them to change it")
+        choice = choice.strip() or "?"
+        if existing:
+            existing.choice, existing.origin, existing.options = choice, origin, list(options or [])
+        else:
+            design.decisions.append(Decision(local, topic.strip(), choice, origin, list(options or [])))
+        self.save_draft(flow, render_mermaid(design), note=f"agent recorded {topic}: {choice} ({origin})")
+        recorded = next(d for d in self.draft(flow).decisions if d.key == key)
+        return {"id": f"{flow}|{key}", "text": recorded.text(), "origin": recorded.origin}
 
     # --- versions -------------------------------------------------------------------
 
@@ -1200,8 +1225,11 @@ _SECRET_CONTENT = [
     (re.compile(r"\b(sk|rk)-[A-Za-z0-9_-]{20,}"), "an API key"),
     (re.compile(r"\bgh[pousr]_[A-Za-z0-9]{30,}"), "a GitHub token"),
     (re.compile(r"xox[baprs]-[A-Za-z0-9-]{10,}"), "a Slack token"),
-    (re.compile(r"(?i)\b(password|passwd|secret|api_?key|token)\s*[:=]\s*['\"]?[^\s'\"]{6,}"), "a password or key assignment"),
+    (re.compile(r"(?i)\b(password|passwd|secret|api_?key|token)\s*[:=]\s*(['\"]?[^\s'\"]{6,})"), "a password or key assignment"),
 ]
+
+
+_ASSIGNMENT = "a password or key assignment"
 
 
 def _secret_reason(path: Path, name: str) -> str:
@@ -1215,9 +1243,18 @@ def _secret_reason(path: Path, name: str) -> str:
     except OSError:
         return ""
     for pattern, what in _SECRET_CONTENT:
-        if pattern.search(text):
+        for match in pattern.finditer(text):
+            if what == _ASSIGNMENT and _not_a_literal(match.group(2)):
+                continue
             return f"it contains {what}"
     return ""
+
+
+def _not_a_literal(value: str) -> bool:
+    """`TOKEN = secrets.token_urlsafe(16)`, `"__TOKEN__"`, `${API_KEY}`: code or a placeholder, not a secret."""
+    value = value.strip("'\"")
+    return ("(" in value or re.fullmatch(r"__\w+__", value) is not None or value[:1] in "${<"
+            or re.fullmatch(r"[A-Za-z_][\w.]*", value) is not None and "." in value)
 
 
 _SECRET_NAMES = (".env", ".pem", ".key", ".p12", "id_rsa", "id_ed25519", "credentials", "secret", ".netrc")
@@ -1228,13 +1265,21 @@ def _looks_secret(path: str) -> bool:
     return name.startswith(".env") or any(token in name for token in _SECRET_NAMES[1:])
 
 
-def _agent_failure(code: int, output: str) -> str:
-    if "authenticate" in output.lower() or "login" in output.lower():
-        return ("Claude Code is not signed in for headless use (it said: "
-                f"{output.strip().splitlines()[-1][:160]}). Run `claude` in a terminal and use /login, "
-                "For building, use hand-off (`sos build --handoff`, or 'hand off to my agent' in the studio). "
-                "To edit the design without a model, use the compose tools (`sos add-step`, `sos rule`, …).")
-    return f"Claude Code exited with code {code}: {output.strip()[-400:]}"
+_AGENT_NAMES = {"claude": "Claude Code", "codex": "Codex", "handoff": "your agent"}
+AGENT_FILES = ("CLAUDE.md", "AGENTS.md", ".mcp.json", ".claude/settings.json")
+
+
+def _agent_failure(agent: str | int, output: str) -> str:
+    name = _AGENT_NAMES.get(str(agent), "The model") if isinstance(agent, str) else "Claude Code"
+    lowered = output.lower()
+    if "authenticate" in lowered or "login" in lowered or "log in" in lowered:
+        return (f"{name} is not signed in for headless use (it said: {output.strip().splitlines()[-1][:160]}). "
+                "Sign it in from a terminal, or use hand-off (`sos build --handoff`, or 'hand off to my agent' in the "
+                "studio; `sos setup` gives your agent the guard and the sos tools). To edit the design without a "
+                "model, use the compose tools (`sos add-step`, `sos rule`, …).")
+    if isinstance(agent, int):
+        return f"Claude Code exited with code {agent}: {output.strip()[-400:]}"
+    return f"{output.strip()[-600:]}"
 
 
 def _now() -> str:

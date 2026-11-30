@@ -3,6 +3,40 @@
 Every time working through the design was harder than it should be. Raw material for
 UX and design decisions. Newest first.
 
+## 2026-11-29 (night): the agent layer, built with Semantic OS itself
+
+The middle layer between Semantic OS and coding agents (adapters for Claude Code, Codex and
+hand-off; a guard hook; a Stop hook; the sos MCP tool server; the CLAUDE.md/AGENTS.md
+contract) was designed as three flows in `design/` (`agent_run`, `guard`, `mcp`, plus an inner
+layer for `agent_run.launch`). It was then built in hand-off mode, with Claude as the agent,
+until `sos build --check` passed.
+
+1. **The checker caught two weak rules of mine.**
+   - "A decision the agent records is never stated" only looked at the test world, which the
+     probe never alters. It now also checks what the agent was told.
+   - "Notifications get no reply" could never be probed, because every run it applied to
+     returned `None`. That was a framework gap: probes only built wrong outputs from runs where
+     the rule passed. They now also borrow the step's outputs from runs the rule didn't apply to.
+2. **Sabotage was caught by the right rule each time.** I broke three things on purpose:
+   - Let a build edit the user's layer.
+   - Baked the wrong stage into the guard hook.
+   - Let the agent record *stated* decisions.
+
+   Each broke exactly the rule written for it.
+3. **An unverifiable fact became an *assumed* decision, not a silent guess.** Codex isn't
+   installed here, so its CLI flags are recorded as `(assumed)` in the inner layer. The receipt
+   carries that warning until someone verifies them or overrides `agent_args.codex`.
+4. **The secret scanner blocked the framework's own build.** `TOKEN = secrets.token_urlsafe(16)`
+   in `studio.py` looked like a key assignment. Assignments whose value is code or a placeholder
+   no longer count.
+5. **Name clash.** `sos connect` already meant "connect two steps", so the agent setup command
+   is `sos setup`. A design-level registry of command names would have caught this before the
+   build. The tests caught it here.
+6. **Only the designed core is checked.** `semantic_os/agents/` (the designed core) is checked;
+   the glue (`connect.py`, CLI wiring) is covered by pytest only. The approval screen lists that
+   glue as "outside code/checks/design". That's honest, but a framework that builds itself will
+   want several code roots.
+
 ## 2026-11-29 (later still): critique round 2, the same four developers
 
 The critics re-tested their own projects against the round 1 fixes. Most round 1 problems
@@ -17,7 +51,7 @@ remained was **evidence that looked trustworthy but wasn't**, and **a workflow t
 | 4 | Code between steps could return early, skip the rest of the flow and still PASS | Every run must reach an ending step (one with no outgoing arrows), or it fails, naming where it stopped |
 | 4 | A decision chose "suspicious", the code ignored it, and the receipt *also* said the 'suspicious' arrow was never taken ("Extend the harness") | Arrows a decision chose count as reached; only the misrouting is reported |
 | 1 | `choose()` can't name an unlabeled arrow, and nothing said so | A decision with unlabeled arrows fails with "label its arrows first (`sos label …`)". A plain step with one labeled arrow is no longer treated as a decision |
-| 4 | Secrets were detected only by file name: a `.yaml` with `postgres://admin:hunter2@…` was committed | File contents are scanned for URLs with passwords, cloud keys, private keys, API tokens and password assignments |
+| 4 | Secrets were detected only by file name: a `.yaml` holding a Postgres URL with its password inline was committed | File contents are scanned for URLs with passwords, cloud keys, private keys, API tokens and password assignments |
 | 3, 4 | Approval was an honor system: an agent could approve under your name, and a weakened check showed only as a file name | Approval shows the **diff of the rules and harness**, and warns when the code and its checks changed together. It records `Approved-via` (studio / terminal / unattended). `sos approve` refuses without a terminal unless `--unattended`. Changed files outside the code, checks and design need explicit opt-in. Still not proof of identity (see below) |
 | 3 | Failed attempts vanished from the record | The version keeps its failed-attempt count (`Failed-attempts:` trailer) and a copy of the build log, attempts and brief |
 | 1 | `sos versions` missed changes made after the build started | The version summary is worked out at approval, from built vs. draft |

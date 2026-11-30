@@ -12,7 +12,7 @@
     sos flow accept_invite                        add a flow (a separate request)
     sos brief | sos scaffold                      the contract for code | failing stubs for unwritten rules
     sos undo | sos discard                        step back one edit | drop the whole draft
-    sos build [--handoff]                         build the draft with Claude Code (or your own agent)
+    sos build [--agent claude|codex] [--handoff]  build the draft with Claude Code, Codex, or your own agent
     sos build --check                             after a hand-off: check the agent's work
     sos approve -m "why" | sos reject             record the checked build as a version (a commit), or not
     sos versions | sos rollback N
@@ -20,6 +20,7 @@
 Lower layers (how each box works; mostly filled in by the agent, always checked the same way):
 
     sos plan [--ask | --auto] [--handoff]        the agent fills in inner layers and decisions, no code
+    sos setup [claude|codex]                      give your own agent the contract, the guard and the sos tools
     sos plan --check                             after a hand-off: check the plan
     sos explain                                  your design, and what is inside each box, by who decided it
     sos questions | sos answer 1 2 | sos answer 1 "ship what is in stock" | sos answer 1 --agent | --reject
@@ -133,7 +134,7 @@ def _run(args: argparse.Namespace) -> int:
             if not project.pending() and not args.force:
                 print("Nothing to build: every draft matches the last built version (use --force to rebuild).")
                 return 0
-            state = project.start_build("handoff" if args.handoff else None, wait=True)
+            state = project.start_build("handoff" if args.handoff else args.agent, wait=True)
             if state.status == "waiting_for_agent":
                 brief = project.state / "build" / "brief.md"
                 print(f"Brief written to {brief}.\nGive it to your coding agent, e.g. in Claude Code:\n"
@@ -158,7 +159,7 @@ def _run(args: argparse.Namespace) -> int:
             state = project.finish_plan()
         else:
             mode = "ask" if args.ask else "auto" if args.auto else "mixed"
-            state = project.start_plan(mode, agent="handoff" if args.handoff else None, wait=True)
+            state = project.start_plan(mode, agent="handoff" if args.handoff else args.agent, wait=True)
             if state["status"] == "waiting_for_agent":
                 brief = project.state / "plan" / "brief.md"
                 print(f"Plan brief written ({mode} mode). Give it to your coding agent, e.g. in Claude Code:\n"
@@ -171,6 +172,17 @@ def _run(args: argparse.Namespace) -> int:
             _print_explain(project)
             _print_questions(project)
         return 0 if state["status"] == "ready" else 1
+    if args.command == "setup":
+        from semantic_os.connect import codex_hint, connect
+        for name in connect(project, args.agent):
+            print(f"  wrote {name}")
+        if args.agent == "claude":
+            print("Claude Code in this folder now gets the guard (follows whether a plan or build is running), "
+                  "a Stop hook that runs the check, and the sos tools. Restart it to pick them up.")
+        else:
+            print("Codex reads the contract from AGENTS.md. Add the sos tools with:\n  " + codex_hint(project))
+            print("Codex has no tool hooks, so the fences are the checks after it finishes (`sos build --check`).")
+        return 0
     if args.command == "explain":
         _print_explain(project, args.flow)
         return 0
@@ -301,6 +313,7 @@ def _parser() -> argparse.ArgumentParser:
     with_flow("check", "check the code against the draft design now")
     p = sub.add_parser("build", help="build the draft (Claude Code by default)")
     p.add_argument("--handoff", action="store_true", help="write a brief for your own coding agent instead")
+    p.add_argument("--agent", choices=["claude", "codex", "handoff"], help="which agent builds (default: \"agent\" in semantic-os.json)")
     p.add_argument("--check", action="store_true", help="after a hand-off: check and record a version")
     p.add_argument("--force", action="store_true", help="build even if the design did not change")
     p = sub.add_parser("approve", help="record the checked build as a version (a git commit)")
@@ -311,8 +324,11 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--ask", action="store_true", help="ask me about every decision")
     p.add_argument("--auto", action="store_true", help="decide everything, mark guesses about behavior as assumed")
     p.add_argument("--handoff", action="store_true", help="write a brief for your own agent instead of running Claude Code")
+    p.add_argument("--agent", choices=["claude", "codex", "handoff"], help="which agent plans (default: \"agent\" in semantic-os.json)")
     p.add_argument("--check", action="store_true", help="after a hand-off: check the plan")
     with_flow("explain", "show your design and what is inside each box, by who decided it")
+    p = sub.add_parser("setup", help="give an agent you run yourself the contract, the guard and the sos tools")
+    p.add_argument("agent", nargs="?", default="claude", choices=["claude", "codex"])
     sub.add_parser("questions", help="list open questions from planning")
     p = sub.add_parser("answer", help="answer a question: an option number, your own words, --agent or --reject")
     p.add_argument("ref", help="question number from `sos questions`, or words from its topic")

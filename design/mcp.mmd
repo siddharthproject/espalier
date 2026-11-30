@@ -1,0 +1,13 @@
+%% flow: mcp
+%% rule: every reply carries the id of the request it answers
+%% rule: notifications get no reply
+%% rule call_tool: an unknown tool or bad arguments is an error result, never a crash
+%% rule call_tool: a decision the agent records is never stated; only you state things
+%% rule list_tools: lists exactly the sos tools call_tool can run
+flowchart LR
+    parse[Read the request] --> kind{Kind?}
+    kind -->|initialize| initialize[Say who we are]
+    kind -->|list| list_tools[List the sos tools]
+    kind -->|call| call_tool[Run the tool]
+    kind -->|notification| ignore[No reply]
+    kind -->|other| unknown[Method not found]

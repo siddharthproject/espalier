@@ -1,0 +1,7 @@
+{
+  "designs": "design",
+  "code": "semantic_os/agents",
+  "rules": "checks/rules.py",
+  "harness": "checks/harness.py",
+  "agent": "claude"
+}

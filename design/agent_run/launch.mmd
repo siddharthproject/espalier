@@ -1,0 +1,11 @@
+%% flow: agent_run.launch
+%% origin: filled
+%% assumed: command
+%% nondeterministic: run
+%% rule command: the brief goes on stdin, never on the command line
+%% rule run: a failed agent is reported with the end of its output
+%% decision command: claude invocation = claude -p --permission-mode acceptEdits --settings <fences> --mcp-config <sos tools> --strict-mcp-config, prompt on stdin (filled)
+%% decision command: codex invocation = codex exec --full-auto --skip-git-repo-check -C <project> -c mcp_servers.sos.* -, prompt on stdin; flags not verified, Codex is not installed here; override with agent_args.codex (assumed) options: codex exec --full-auto | codex exec --sandbox workspace-write
+%% decision run: process = subprocess, output streamed line by line to the build log (filled)
+flowchart LR
+    command[Build the command] --> run[Start it and stream its output]

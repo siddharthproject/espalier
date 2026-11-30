@@ -232,7 +232,8 @@ def check_rules(rules: list[Rule], spans: list[Span], design: Design, world: Any
         result.reads = sorted(reads)
         if result.checked and not result.failed:
             if reads & {"output", "inputs"}:
-                _probe_sensitivity(item, passing, result, reads)
+                pool = [s.output for s in spans if s.node_id == item.node_id and s.error is None and s.output is not None][:200]
+                _probe_sensitivity(item, passing, result, reads, pool=pool)
             elif reads & {"world", "root"}:
                 result.sensitivity = "world-only"  # reads only the test world or the flow run: altering the step can't test it
             else:
@@ -278,16 +279,19 @@ class _Watched:
 
 
 def _probe_sensitivity(item: Rule, passing: list[RunContext], result: RuleResult, reads: set[str] | None = None,
-                       limit: int = 40) -> None:
+                       limit: int = 40, pool: list[Any] | None = None) -> None:
     """Can this rule fail at all? Re-run it on recorded runs whose output was deliberately altered.
 
     If no altered output ever makes it fail, the rule may be vacuous (or it only looks at
     inputs or the world, which this probe does not alter). Reported as a warning, not a failure.
     """
     outputs = [c.span.output for c in passing if c.span.output is not None]
+    if pool:  # also borrow outputs from the step's runs the rule did not apply to (e.g. a "no reply" rule)
+        outputs = outputs + [o for o in pool if all(o is not x for x in outputs)][:40]
     stride = max(1, len(passing) // limit)  # spread the probes over all runs, not just the first few
     for i, context in list(enumerate(passing))[::stride][:limit]:
-        others = [o for o in outputs[i + 1:i + 40] if o is not context.span.output][:6]
+        others = ([o for o in outputs[i + 1:i + 40] if o is not context.span.output][:6]
+                  or [o for o in outputs if o is not context.span.output][:6])
         variants: list[Span] = []
         if reads is None or "output" in reads:
             variants += [replace(context.span, output=v) for v in _cross_variants(context.span.output, others) + _variants(context.span.output)]
@@ -311,6 +315,8 @@ def _cross_variants(value: Any, others: list[Any]) -> list[Any]:
     This is how real bugs look (another user's record, a stale result), which synthetic
     changes like "add one" rarely reproduce.
     """
+    if value is None:  # "nothing" was right (no reply, no record): any real output is wrong
+        return [o for o in others if o is not None][:3]
     out: list[Any] = []
     for other in others:
         if type(other) is not type(value) or other == value:
