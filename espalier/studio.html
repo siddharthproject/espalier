@@ -165,7 +165,8 @@ body.noproject .work{grid-template-columns:minmax(0,1fr)} body.noproject .center
     <span class="projonly" style="display:contents"><select id="planmode" title="How the agent plans: what it may decide on its own"></select>
     <button id="planbtn" title="The agent fills in how each box works (inner layers, decisions), without code">▶ Plan</button>
     <select id="agent" title="Which agent plans and builds"><option value="claude">Claude Code</option><option value="codex">Codex</option><option value="handoff">my own agent</option></select>
-    <button class="primary" id="buildbtn">▶ Build</button></span>
+    <button id="buildbtn" title="An agent writes code against the design; it is compiled before you approve">▶ Build with agent</button>
+    <button class="primary" id="compilebtn" title="Compile the code against the design now (⌘⇧B)">⚙ Compile</button></span>
   </div>
   <div class="work">
     <div class="activity" id="activity">
@@ -299,8 +300,8 @@ function renderChrome(){
   const pm = $("planmode"); if(!pm.options.length) pm.innerHTML = Object.entries(S.plan_modes||{}).map(([k,v])=>`<option value="${k}" title="${esc(v)}">${{ask:"Ask me everything",mixed:"Ask about behavior",auto:"Decide everything"}[k]||k}</option>`).join("");
   if(document.activeElement!==pm && !pm.dataset.touched) pm.value = S.plan?.mode || "mixed";
   const ag = $("agent"); if(document.activeElement!==ag && !ag.dataset.touched) ag.value = S.config.agent || "claude";
-  const b = S.build, running = ["running","checking"].includes(b.status), planning = ["running","waiting_for_agent"].includes(S.plan?.status);
-  $("buildbtn").disabled = running; $("planbtn").disabled = running || planning;
+  const b = S.build, running = ["running","compiling","checking"].includes(b.status), planning = ["running","waiting_for_agent"].includes(S.plan?.status);
+  $("buildbtn").disabled = running; $("planbtn").disabled = running || planning; $("compilebtn").disabled = running;
   $("center").classList.toggle("nopanel", !panelOpen);
   renderStatus();
 }
@@ -308,8 +309,8 @@ function renderStatus(){
   const b = S.build, st = $("status"), v = S.versions[0];
   const pending = allDesigns().reduce((n,d)=>n+(d.changes?.length||0),0);
   const probs = problems(), errs = probs.filter(p=>p.sev==="error").length, warns = probs.filter(p=>p.sev==="warn").length;
-  const buildText = {running:`⟳ building, round ${b.round}`, checking:"⟳ compiling", waiting_for_agent:"⏸ waiting for your agent", ready:"✓ compiles: approve?", passed:"build recorded", failed:"✗ doesn't compile", error:"✗ build error", idle:"build idle"}[b.status] || b.status;
-  st.className = "status" + (["failed","error"].includes(b.status) || errs ? " bad" : ["running","checking","waiting_for_agent","ready"].includes(b.status) ? " warn" : "");
+  const buildText = {running:`⟳ agent writing code, round ${b.round}`, compiling:"⚙ compiling…", checking:"⚙ compiling…", waiting_for_agent:"⏸ waiting for your agent", ready:"✓ compiles: approve?", passed:"build recorded", failed:"✗ doesn't compile", error:"✗ build error", idle:"build idle"}[b.status] || b.status;
+  st.className = "status" + (["failed","error"].includes(b.status) || errs ? " bad" : ["running","compiling","checking","waiting_for_agent","ready"].includes(b.status) ? " warn" : "");
   const checked = S.flows.map(f=>f.check).filter(Boolean);
   st.innerHTML = `<span data-go="versions">⏱ ${v?`v${v.number}`:"no version yet"}</span>
     <span data-go="changes">± ${pending?`${pending} unbuilt`:"draft = built"}</span>
@@ -385,7 +386,7 @@ function wireSide(el){
 }
 function sideChanges(){
   const pend = allDesigns().filter(d=>d.changes?.length);
-  const b = S.build, running = ["running","checking"].includes(b.status);
+  const b = S.build, running = ["running","compiling","checking"].includes(b.status);
   return `<h3>Not built yet</h3>${pend.length ? pend.map(d=>`<div style="padding:4px 12px 8px"><div class="row"><b class="grow"><a data-od="${esc(d.name)}">${esc(d.layer?`${d.box} (inner)`:d.name)}</a></b><a data-diff="${esc(d.name)}">diff</a></div>
       <ul class="plist small" style="list-style:none;padding:0">${d.changes.map(c=>`<li><span style="color:${c.startsWith("Add")?"var(--add)":c.startsWith("Remove")?"var(--rem)":"var(--chg)"};font-weight:700">${c.startsWith("Add")?"+":c.startsWith("Remove")?"−":"~"}</span> ${esc(c)}</li>`).join("")}</ul></div>`).join("")
     : `<div class="empty small">The draft matches what is built.</div>`}
@@ -663,17 +664,18 @@ function renderWelcomeMode(){
   $("content").innerHTML = welcomeHtml(false); wireWelcome($("content"), false);
 }
 const WALKS = [
-  ["design", "Your first flow", "Draw boxes and arrows, and say what must always be true of a box (its rules)."],
-  ["origin", "Who decided what", "Your boxes come first. Click into one to see what an agent filled in, and what it only assumed."],
-  ["build", "Build with an agent", "Claude Code or Codex writes the code inside fences; the compiler verifies it before you approve."],
-  ["tests", "Test behavior", "Write tests in plain Given/When/Then. Run them on demand; move small ones into the compiler."],
-  ["agent", "Use your own Claude Code", "Give the agent you already use the guard, a compile before it may stop, and the Espalier tools."],
-  ["versions", "Versions and rollback", "Every approved build is a version with its receipt. Roll back to any of them."],
+  ["design", "Write a design", "Boxes, arrows, and the rules each box must keep. This is the source of your program."],
+  ["code", "Write code against it", "Each box becomes one annotated unit of code. See how a box maps to its code and back."],
+  ["compile", "Compile", "Run the behavior compiler. Same code, same design, same verdict, every time."],
+  ["origin", "Go a layer down", "Any box can have a design of its own. Each layer shows who decided it: you, or whoever filled it in."],
+  ["tests", "Test behavior", "Given/When/Then examples, run on demand. Small ones can become part of the compiler."],
+  ["build", "Let an agent write the code", "Optional: Claude Code or Codex writes code against the design. It still has to compile."],
 ];
 function welcomeHtml(inProject){
   const recent = (S.recent||[]).filter(r=>!inProject || r.path!==S.root);
   return `<div class="welcome"><div class="wl-head"><div class="wl-logo">🌿</div><div><h1>Espalier</h1>
-      <div class="muted">Design-first programming. You design the flow; coding agents grow the code along it; a behavior compiler deterministically verifies the code implements the design before anything is recorded.</div></div></div>
+      <div style="font-size:17px;margin:2px 0 4px">Design differently. Write code differently. Compile, and know how it behaves.</div>
+      <div class="muted">A design is the source of your program. Code is written against it, box by box, so the compiler can see it. The behavior compiler then verifies, deterministically, that the code does what the design says. If it doesn't, it doesn't compile.</div></div></div>
     <div class="wl-cols"><div>
       <h3>Start</h3>
       <a class="wl-act" data-w="new">＋ New project…</a><a class="wl-act" data-w="open">📂 Open project…</a><a class="wl-act" data-w="example">🌱 Try the example (a checkout flow)</a>
@@ -681,16 +683,16 @@ function welcomeHtml(inProject){
       <h3>Recent</h3>${recent.length ? recent.map(r=>`<div class="wl-recent"><a data-recent="${esc(r.path)}">${esc(r.name)}</a><span class="p" title="${esc(r.path)}">${esc(r.path.replace(S.home||"", "~"))}</span><button class="x" data-forget="${esc(r.path)}" title="Remove from the list">✕</button></div>`).join("")
         : `<div class="small muted">Projects you open show up here.</div>`}
     </div><div>
-      <h3>How it works</h3>
+      <h3>A new way to program</h3>
       <div class="wl-steps">
-        <div class="wl-card"><b>1 · Design</b><span class="small">Boxes, arrows and rules in a flow. That's the program you own; the rest is detail an agent fills in, and it shows you which.</span></div>
-        <div class="wl-card"><b>2 · Plan and build</b><span class="small">An agent fills in how each box works, asks what it can't decide, then writes the code inside fences.</span></div>
-        <div class="wl-card"><b>3 · Compile and approve</b><span class="small">The compiler runs the code against the design and writes a receipt. You approve; it becomes a version.</span></div>
+        <div class="wl-card"><b>1 · Design differently</b><span class="small">The design is source, not a sketch: flows, boxes, and the rules each box must keep. It goes as many layers down as you need.</span></div>
+        <div class="wl-card"><b>2 · Write code differently</b><span class="small">Code is written against the design. Every box is an annotated unit the compiler can see, whoever writes it: you or an agent.</span></div>
+        <div class="wl-card"><b>3 · Compile</b><span class="small">The behavior compiler runs the code against the design and gives a deterministic verdict, with evidence on every box. What compiles becomes a version.</span></div>
       </div>
       <h3>Walkthroughs ${inProject?"":`<span class="small muted" style="text-transform:none;letter-spacing:0">(open a project to start one)</span>`}</h3>
       <div class="wl-walk">${WALKS.map(([k,t,d])=>`<div class="wl-card ${inProject?"":"off"}" data-walk="${k}"><b>${esc(t)}</b><span class="small muted">${esc(d)}</span></div>`).join("")}</div>
       <h3>Keyboard</h3>
-      <div class="wl-keys"><kbd>⌘K</kbd><span>go to any box, file, test or command, or describe a change</span><kbd>⌘J</kbd><span>bottom panel (problems, session, output)</span>
+      <div class="wl-keys"><kbd>⌘K</kbd><span>go to any box, file, test or command, or describe a change</span><kbd>⌘⇧B</kbd><span>compile</span><kbd>⌘J</kbd><span>bottom panel (problems, session, output)</span>
         <kbd>⌘B</kbd><span>side bar</span><kbd>← → ↑ ↓</kbd><span>move between boxes</span><kbd>Enter</kbd><span>open a box's inner layer</span><kbd>g · e</kbd><span>a box's code · its evidence</span></div>
     </div></div>
     <div style="margin-top:26px" class="small muted"><label><input type="checkbox" id="wlshow" ${store.get("welcome.show", true)?"checked":""}> Show this when a project opens</label></div></div>`;
@@ -705,7 +707,10 @@ function wireWelcome(el, inProject){
 }
 function walk(k){
   const first = S.flows[0]?.name;
-  if(k==="design"){ if(first) openDesign(first); else $("newflow")?.click(); toast("Click a box to see and change it; add a step in the inspector on the right.", 7000); }
+  if(k==="design"){ if(first) openDesign(first); else $("newflow")?.click(); toast("Click a box to see and change it; add a step or a rule in the inspector on the right.", 7000); }
+  else if(k==="code"){ const d = first && D(first), st = d?.steps[0]; if(st){ openDesign(first, st.id); setTimeout(()=>goToCode(first, st.id), 200); }
+    toast("Every box is one unit of code marked @node(\"flow.box\"). From a box: g opens its code. From code: the ◇ in the margin opens its box.", 10000); }
+  else if(k==="compile"){ compileAll(); }
   else if(k==="origin"){ lens.origin = true; store.set("lens", lens); if(first) openDesign(first); toast("Border colour shows who decided: blue you, green the agent, amber an agent guess. Double-click a thick box to open its inner layer.", 9000); }
   else if(k==="build"){ showPanel("session"); toast("Pick the agent next to ▶ Build at the top, then press it. The Session panel shows the agent at work.", 8000); }
   else if(k==="tests"){ side = "tests"; store.set("side", side); render(); toast("＋ writes a new test; ▶ runs them. Explorations end with “Then show what happens”.", 8000); }
@@ -1021,12 +1026,24 @@ function renderPanel(){
   else if(ptab==="session") renderSession(body);
   else { body.innerHTML = `<pre class="log" id="logpre">${esc(S.log||"(no output yet)")}</pre>`; body.scrollTop = body.scrollHeight; }
 }
+function buildStepper(b){
+  // a build is: code is written (by an agent, or by you on hand-off) → compiled → approved
+  const stage = {running:0, waiting_for_agent:0, compiling:1, checking:1, failed:1, error:1, ready:2, passed:3}[b.status] ?? 0;
+  const failed = ["failed","error"].includes(b.status);
+  const steps = [b.mode==="handoff" ? "Your agent writes code" : "Agent writes code", "Compiling", "Approve", "Version"];
+  const mark = i => i < stage || (i===3 && stage===3) ? "✓" : i===stage ? (failed && i===1 ? "✗" : i===1 && ["compiling","checking"].includes(b.status) ? "⚙" : "●") : "○";
+  const color = i => i===stage && failed && i===1 ? "var(--rem)" : i<=stage ? "var(--fg)" : "var(--muted)";
+  const flows = Object.entries(b.compile||{});
+  return `<div class="row small" style="gap:4px;margin-bottom:8px">${steps.map((t,i)=>`<span style="color:${color(i)}">${mark(i)} ${esc(i===1&&failed?"Doesn't compile":t)}</span>`).join(`<span class="muted">→</span>`)}</div>
+    ${flows.length && stage>=1?`<div class="small" style="margin-bottom:8px">${flows.map(([f,st])=>`<div>${st==="compiles"?"✓":st==="doesn't compile"?"✗":st==="compiling"?"⚙":"·"} <span class="mono">${esc(f)}</span> <span class="${st==="compiles"?"vk-tested":st==="doesn't compile"?"vk-failed":"muted"}">${esc(st)}</span></div>`).join("")}</div>`:""}`;
+}
 function renderSession(body){
   const b = S.build, pl = S.plan || {}, rv = b.review || {};
-  const label = {running:`Building, round ${b.round}`, checking:"Compiling the code against the design", waiting_for_agent:"Waiting for your coding agent", ready:"It compiles: review and approve", passed:`Recorded version ${b.version}`, failed:"It doesn't compile", error:"Build error", idle:"No build running"}[b.status] || b.status;
+  const label = {running:`The agent is writing code (round ${b.round})`, compiling:"Compiling the code against the design", checking:"Compiling the code against the design", waiting_for_agent:"Waiting for your coding agent", ready:"It compiles: review and approve", passed:`Recorded version ${b.version}`, failed:"It doesn't compile", error:"Build error", idle:"No build running"}[b.status] || b.status;
   const cmd = b.status==="waiting_for_agent" ? "Follow .espalier/build/brief.md" : pl.status==="waiting_for_agent" ? "Follow .espalier/plan/brief.md" : "";
   const warns = S.flows.flatMap(x=>(x.check?.warnings||[]).map(w=>`${x.name}: ${w}`));
   body.innerHTML = `<div class="session"><div class="info">
+      ${b.status!=="idle"?buildStepper(b):""}
       <div><b>${esc(label)}</b> <span class="small muted">${esc(b.mode||"")}${b.started_at?` · ${esc(b.started_at.replace("T"," ").slice(0,16))}`:""}</span></div>
       ${b.message?`<div class="small" style="margin-top:4px">${esc(b.message)}</div>`:""}
       ${pl.status && pl.status!=="idle"?`<div class="small" style="margin-top:6px"><b>Plan</b> (${esc(pl.mode||"")}): ${esc(pl.status)}${pl.message?` · ${esc(pl.message)}`:""}</div>${pl.status==="waiting_for_agent"?`<button id="plancheck" class="primary" style="margin-top:4px">Compile the plan</button>`:""}`:""}
@@ -1056,8 +1073,13 @@ function startBuild(){
   if(!pend && !confirm("The design has no unbuilt changes. Rebuild anyway (e.g. to fix what doesn't compile)?")) return;
   showPanel("session"); act(()=>api("/api/build",{mode:$("agent").value}), "Build started");
 }
+function compileAll(){
+  showPanel("problems");
+  act(async ()=>{ const out = []; for(const f of S.flows) out.push(await api(`/api/flow/${encodeURIComponent(f.name)}/check`)); return out; },
+      r=>{ const bad = r.filter(x=>!x.passed); return bad.length ? `Doesn't compile: ${bad.map(x=>x.flow).join(", ")}` : `Compiles: ${r.length} flow${r.length>1?"s":""}`; });
+}
 function startPlan(){ showPanel("session"); act(()=>api("/api/plan",{mode:$("planmode").value, agent:$("agent").value}), r=>r.plan.status==="waiting_for_agent"?"Plan brief written: hand it to your agent":"Planning…"); }
-$("buildbtn").onclick = startBuild; $("planbtn").onclick = startPlan;
+$("buildbtn").onclick = startBuild; $("planbtn").onclick = startPlan; $("compilebtn").onclick = compileAll;
 $("agent").onchange = e => { e.target.dataset.touched = "1"; renderStatus(); };
 $("planmode").onchange = e => { e.target.dataset.touched = "1"; };
 
@@ -1074,7 +1096,8 @@ function paletteCandidates(){
   items.push({k:"command", t:"Welcome", d:"what Espalier is, recent projects", run:()=>openTab({kind:"welcome", name:"welcome"})},
     {k:"command", t:"Open project…", run:()=>openDialog("open")}, {k:"command", t:"New project…", run:()=>openDialog("new")},
     {k:"command", t:"Close project", d:S.name, run:closeProject});
-  items.push({k:"command", t:"Build", d:`with ${$("agent").selectedOptions[0]?.text}`, run:startBuild},
+  items.push({k:"command", t:"Compile", d:"the code against the design, every flow", run:compileAll});
+  items.push({k:"command", t:"Build with agent", d:`with ${$("agent").selectedOptions[0]?.text}`, run:startBuild},
     {k:"command", t:"Plan the lower layers", d:$("planmode").selectedOptions[0]?.text, run:startPlan},
     {k:"command", t:"Compile the agent's work", d:"after a hand-off", run:()=>act(()=>api("/api/build/check"), "Compiling…")},
     {k:"command", t:"Show problems", run:()=>showPanel("problems")}, {k:"command", t:"Show session", run:()=>showPanel("session")},
@@ -1113,6 +1136,7 @@ $("palin").onkeydown = e => { if(e.key==="ArrowDown"){ palIndex=Math.min(palInde
 document.addEventListener("keydown", e => {
   const mod = e.metaKey || e.ctrlKey, typing = ["INPUT","TEXTAREA","SELECT"].includes(document.activeElement?.tagName);
   if(mod && (e.key==="k" || e.key==="p")){ e.preventDefault(); openPalette(); return; }
+  if(mod && e.shiftKey && (e.key==="b" || e.key==="B")){ e.preventDefault(); if(S && !S.welcome) compileAll(); return; }
   if(mod && e.key==="j"){ e.preventDefault(); panelOpen=!panelOpen; store.set("panelOpen",panelOpen); renderChrome(); return; }
   if(mod && e.key==="b"){ e.preventDefault(); const w = getComputedStyle(document.documentElement).getPropertyValue("--side-w").trim();
     document.documentElement.style.setProperty("--side-w", w==="0px" ? store.get("sidew","270px") : "0px"); return; }

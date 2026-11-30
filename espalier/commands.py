@@ -1,4 +1,4 @@
-"""The ``esp`` command: design, have an agent build, compile the code against the design, keep versions.
+"""The ``esp`` command: design, write code against the design, compile it, keep versions.
 
     esp init [DIR] --flow checkout --code src     start a project
     esp studio                                    open the web studio
@@ -141,6 +141,7 @@ def _run(args: argparse.Namespace) -> int:
         return 0 if result.get("passed") else 1
     if args.command == "build":
         if args.check:
+            print(f"Compiling {len(project.flows())} flow(s) against the design…", flush=True)
             state = project.finish_build()
         else:
             if not project.pending() and not args.force:
@@ -264,7 +265,7 @@ _EDITS = {
 
 
 def _parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="esp", description="Design software, have agents build it, and compile it against the design, with Espalier.")
+    parser = argparse.ArgumentParser(prog="esp", description="Espalier: design differently, write code differently, and compile for deterministic behavior.")
     parser.add_argument("--project", default=".", help="project folder (default: here, or the nearest parent with espalier.json)")
     sub = parser.add_subparsers(dest="command")
 
@@ -375,7 +376,7 @@ def _parser() -> argparse.ArgumentParser:
 def _report_build(project: Project, state) -> int:
     if state.status == "ready":
         check = {f: project.last_check(f) for f in project.flows()}
-        print("It compiles:")
+        print("Compiled. It compiles:")
         for flow, result in check.items():
             print(f"  {flow}: {result['summary'] if result else '?'}")
             for warning in (result or {}).get("warnings", [])[:5]:
@@ -396,7 +397,9 @@ def _report_build(project: Project, state) -> int:
                 print(f"\n--- {name}\n{diff.rstrip()}")
         print("\nReview the receipt, then `esp approve -m \"why\"` to record a version (or `esp reject`).")
         return 0
-    print(f"Build {state.status}. {state.message}")
+    print(state.message if state.status == "failed" else f"Build {state.status}. {state.message}")
+    for flow, outcome in (state.compile or {}).items():
+        print(f"  {'✓' if outcome == 'compiles' else '✗'} {flow}: {outcome}")
     problems = project.state / "build" / "problems.md"
     if state.status == "failed" and problems.exists():
         print(problems.read_text())

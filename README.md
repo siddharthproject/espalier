@@ -1,14 +1,23 @@
 # Espalier
 
-Research prototype of a semantic programming paradigm, and a **behavior compiler**: you design
-at a high level (a flowchart, behavior rules), coding agents write the code, and Espalier
-compiles the code against the design. Compiling deterministically verifies that the code
-implements the behaviors the design states, and shows the evidence on your own diagram.
+**Design differently. Write code differently. Compile, and know how it behaves.**
+
+Espalier is a new way to program, built around a **behavior compiler**:
+
+1. **Design differently.** The design is the source of your program, not a sketch next to it:
+   flows of boxes, and the rules each box must keep. Any box can have a design of its own, a layer
+   down, as far as you need.
+2. **Write code differently.** Code is written against the design. Every box is one annotated unit
+   of code (`@node("checkout.charge_card")`) that the compiler can see, whoever writes it: you, or
+   an agent such as Claude Code or Codex.
+3. **Compile.** The behavior compiler runs the code against the design and gives a deterministic
+   verdict, with evidence on every box. If the code doesn't do what the design says, it doesn't
+   compile. What compiles can become a version you can roll back to.
 
 ```bash
 esp studio            # the IDE: open or create a project
 esp compile           # compile the code against the design (writes a receipt)
-esp build             # an agent builds the draft; it is compiled, then waits for your approval
+esp build             # optional: an agent writes the code; then it is compiled and waits for your approval
 ```
 
 **Start here:** [docs/wireframe-v0.md](docs/wireframe-v0.md), the first end-to-end

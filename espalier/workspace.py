@@ -90,7 +90,7 @@ class Version:
 
 @dataclass
 class BuildState:
-    status: str = "idle"  # idle | running | waiting_for_agent | checking | passed | failed | error
+    status: str = "idle"  # idle | running (the agent writes code) | waiting_for_agent | compiling | ready | passed | failed | error
     mode: str = ""
     round: int = 0
     started_at: str = ""
@@ -102,6 +102,7 @@ class BuildState:
     preexisting: list[str] = field(default_factory=list)  # files already changed when the build started
     attempts: int = 0  # failed checks so far in this build
     review: dict[str, Any] = field(default_factory=dict)  # what an approver should look at (see _review)
+    compile: dict[str, str] = field(default_factory=dict)  # flow -> "waiting" | "compiling" | "compiles" | "doesn't compile"
 
 
 class Project:
@@ -403,7 +404,7 @@ class Project:
         mode = mode or self.config["agent"]
         if mode not in AGENTS:
             raise WorkspaceError(f"unknown agent {mode!r}; use one of {', '.join(AGENTS)}")
-        if self.build_state().status in ("running", "checking"):
+        if self.build_state().status in ("running", "compiling", "checking"):
             raise WorkspaceError("a build is already running")
         if self.plan_state().get("status") in ("running", "waiting_for_agent"):
             raise WorkspaceError("a plan is in progress; compile it (`esp plan --compile`) before building")
@@ -442,8 +443,19 @@ class Project:
         state = self.build_state()
         if state.status not in ("waiting_for_agent", "failed", "running", "ready"):
             raise WorkspaceError("no build is in progress. Start one first (`esp build`, or Build in the studio).")
-        self._set_build(status="checking", round=max(state.round, 1))
-        results = {flow: self.check(flow) for flow in self.flows()}
+        flows = self.flows()
+        progress = {flow: "waiting" for flow in flows}
+        self._set_build(status="compiling", round=max(state.round, 1), compile=dict(progress),
+                        message=f"Compiling {len(flows)} flow{'s' if len(flows) != 1 else ''} against the design…")
+        self._log(f"[{_now()}] compiling: the code against the design ({', '.join(flows)})")
+        results = {}
+        for flow in flows:  # one flow at a time, so the studio can show where the compiler is
+            progress[flow] = "compiling"
+            self._set_build(compile=dict(progress))
+            results[flow] = self.check(flow)
+            progress[flow] = "compiles" if results[flow].get("passed") else "doesn't compile"
+            self._set_build(compile=dict(progress))
+            self._log(f"[{_now()}]   {flow}: {results[flow].get('summary') or results[flow].get('error', 'did not run')}")
         if all(r.get("passed") for r in results.values()):
             (self.state / "build" / "problems.md").unlink(missing_ok=True)
             files = self._changed_files()
@@ -607,7 +619,7 @@ class Project:
         agent = agent or self.config["agent"]
         if agent not in AGENTS:
             raise WorkspaceError(f"unknown agent {agent!r}; use one of {', '.join(AGENTS)}")
-        if self.build_state().status in ("running", "checking"):
+        if self.build_state().status in ("running", "compiling", "checking"):
             raise WorkspaceError("a build is running; wait for it before planning")
         before = {d: self.draft_text(d) for d in self.designs()}
         (self.state / "plan" / "before.json").write_text(json.dumps(before, indent=2))
