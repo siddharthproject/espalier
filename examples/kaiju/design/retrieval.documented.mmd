@@ -1,0 +1,5 @@
+%% flow: retrieval
+%% The retrieval pipeline exactly as kaiju-memory's ARCHITECTURE.md documents it.
+flowchart LR
+    analyze[Analyze query] --> vector_search[Vector search] & entity_traversal[Entity traversal]
+    vector_search & entity_traversal --> assemble[Score and assemble]

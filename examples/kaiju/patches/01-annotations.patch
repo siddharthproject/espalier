@@ -1,0 +1,171 @@
+diff --git a/kaiju_memory/retrieval/analyzer.py b/kaiju_memory/retrieval/analyzer.py
+index a19f38b..0d46497 100644
+--- a/kaiju_memory/retrieval/analyzer.py
++++ b/kaiju_memory/retrieval/analyzer.py
+@@ -14,6 +14,8 @@ from kaiju_memory.models import MemoryKind, QueryAnalysis, ScopeLevel, SearchQue
+ if TYPE_CHECKING:
+     from kaiju_memory.evaluation.critique_store import CritiqueStore
+ 
++from semantic_os import node
++
+ logger = logging.getLogger(__name__)
+ 
+ _MODEL = "claude-haiku-4-5-20251001"
+@@ -155,6 +157,7 @@ class QueryAnalyzer:
+         self._client = anthropic.AsyncAnthropic(api_key=api_key)
+         self._critique_store = critique_store
+ 
++    @node("retrieval.analyze")
+     async def analyze(self, query: SearchQuery) -> QueryAnalysis:
+         """Return a QueryAnalysis for the given query; falls back to defaults on failure."""
+         system_prompt = _build_system_prompt(self._critique_store)
+diff --git a/kaiju_memory/retrieval/assembler.py b/kaiju_memory/retrieval/assembler.py
+index fc37bcb..090846f 100644
+--- a/kaiju_memory/retrieval/assembler.py
++++ b/kaiju_memory/retrieval/assembler.py
+@@ -14,6 +14,8 @@ from kaiju_memory.models import (
+ )
+ from kaiju_memory.retrieval.scorer import Scorer
+ 
++from semantic_os import node
++
+ logger = logging.getLogger(__name__)
+ 
+ 
+@@ -52,6 +54,7 @@ class Assembler:
+     def __init__(self, scorer: Scorer) -> None:
+         self._scorer = scorer
+ 
++    @node("retrieval.assemble")
+     def assemble(
+         self,
+         vector_results: list[ScoredMemory],
+diff --git a/kaiju_memory/retrieval/augmenter.py b/kaiju_memory/retrieval/augmenter.py
+index 2f7449e..7ff5751 100644
+--- a/kaiju_memory/retrieval/augmenter.py
++++ b/kaiju_memory/retrieval/augmenter.py
+@@ -6,6 +6,8 @@ import logging
+ from kaiju_memory.graph.store import GraphStore
+ from kaiju_memory.models import AugmentedMemory, ContextBundle, Memory, MemoryKind
+ 
++from semantic_os import node
++
+ logger = logging.getLogger(__name__)
+ 
+ _MAX_RELATED = 3  # max related snippets per memory
+@@ -38,6 +40,7 @@ class Augmenter:
+     def __init__(self, store: GraphStore) -> None:
+         self._store = store
+ 
++    @node("retrieval.augment")
+     async def augment_bundle(self, bundle: ContextBundle) -> list[AugmentedMemory]:
+         """Return all bundle memories as AugmentedMemory; semantic ones get related snippets."""
+         all_memories = (
+diff --git a/kaiju_memory/retrieval/entity_traversal.py b/kaiju_memory/retrieval/entity_traversal.py
+index f811aed..25ffa9d 100644
+--- a/kaiju_memory/retrieval/entity_traversal.py
++++ b/kaiju_memory/retrieval/entity_traversal.py
+@@ -7,6 +7,8 @@ from uuid import UUID
+ from kaiju_memory.graph.store import GraphStore
+ from kaiju_memory.models import CertState, Memory, ScoredMemory
+ 
++from semantic_os import node
++
+ logger = logging.getLogger(__name__)
+ 
+ 
+@@ -39,6 +41,7 @@ class EntityTraverser:
+     def __init__(self, store: GraphStore) -> None:
+         self._store = store
+ 
++    @node("retrieval.entity_traversal")
+     async def traverse(
+         self,
+         entity_mentions: list[str],
+diff --git a/kaiju_memory/retrieval/pipeline.py b/kaiju_memory/retrieval/pipeline.py
+index bc91e75..37fc72b 100644
+--- a/kaiju_memory/retrieval/pipeline.py
++++ b/kaiju_memory/retrieval/pipeline.py
+@@ -26,6 +26,8 @@ from kaiju_memory.retrieval.post_ranker import PostRanker
+ from kaiju_memory.retrieval.scorer import Scorer
+ from kaiju_memory.retrieval.vector_search import VectorSearcher
+ 
++from semantic_os import node
++
+ logger = logging.getLogger(__name__)
+ 
+ 
+@@ -60,6 +62,7 @@ class RetrievalPipeline:
+         self._augmenter = augmenter
+         self._post_ranker = post_ranker
+ 
++    @node("retrieval")
+     async def retrieve(self, query: SearchQuery) -> ContextBundle:
+         """Analyze → search → assemble → augment → post-rank → return bundle."""
+         t0 = time.monotonic()
+@@ -103,14 +106,15 @@ class RetrievalPipeline:
+             final_bundle.enterprise_memories + final_bundle.role_memories
+             + final_bundle.user_memories + final_bundle.entity_linked
+         )
+-        if all_memories:
+-            results = await asyncio.gather(
+-                *[self._store.update_access(m.id) for m in all_memories],
+-                return_exceptions=True,
+-            )
+-            for exc in results:
+-                if isinstance(exc, BaseException):
+-                    logger.warning("update_access failed: %s", exc)
++        with node("retrieval.record_access"):
++            if all_memories:
++                results = await asyncio.gather(
++                    *[self._store.update_access(m.id) for m in all_memories],
++                    return_exceptions=True,
++                )
++                for exc in results:
++                    if isinstance(exc, BaseException):
++                        logger.warning("update_access failed: %s", exc)
+ 
+         self._emit_retrieval_metrics(
+             query=query,
+diff --git a/kaiju_memory/retrieval/post_ranker.py b/kaiju_memory/retrieval/post_ranker.py
+index 69a7d43..d5378cc 100644
+--- a/kaiju_memory/retrieval/post_ranker.py
++++ b/kaiju_memory/retrieval/post_ranker.py
+@@ -13,6 +13,8 @@ from kaiju_memory.models import (
+     PostRankResult,
+ )
+ 
++from semantic_os import node
++
+ logger = logging.getLogger(__name__)
+ 
+ _SYSTEM = """\
+@@ -108,6 +110,7 @@ class PostRanker:
+         self._min_score = min_relevance_score
+         self._enabled = enabled
+ 
++    @node("retrieval.post_rank")
+     async def rank(
+         self,
+         query: str,
+diff --git a/kaiju_memory/retrieval/vector_search.py b/kaiju_memory/retrieval/vector_search.py
+index d647078..28c57c1 100644
+--- a/kaiju_memory/retrieval/vector_search.py
++++ b/kaiju_memory/retrieval/vector_search.py
+@@ -8,6 +8,8 @@ from kaiju_memory.graph.store import GraphStore
+ from kaiju_memory.ingestion.embedder import Embedder
+ from kaiju_memory.models import Memory, ScoredMemory, SearchQuery
+ 
++from semantic_os import node
++
+ logger = logging.getLogger(__name__)
+ 
+ 
+@@ -36,6 +38,7 @@ class VectorSearcher:
+         self._embedder = embedder
+         self._store = store
+ 
++    @node("retrieval.vector_search")
+     async def search(
+         self,
+         query: SearchQuery,

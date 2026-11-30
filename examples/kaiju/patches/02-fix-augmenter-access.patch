@@ -1,0 +1,65 @@
+diff --git a/kaiju_memory/retrieval/augmenter.py b/kaiju_memory/retrieval/augmenter.py
+index 7ff5751..2a67693 100644
+--- a/kaiju_memory/retrieval/augmenter.py
++++ b/kaiju_memory/retrieval/augmenter.py
+@@ -2,6 +2,7 @@
+ from __future__ import annotations
+ 
+ import logging
++from uuid import UUID
+ 
+ from kaiju_memory.graph.store import GraphStore
+ from kaiju_memory.models import AugmentedMemory, ContextBundle, Memory, MemoryKind
+@@ -13,8 +14,8 @@ logger = logging.getLogger(__name__)
+ _MAX_RELATED = 3  # max related snippets per memory
+ 
+ 
+-async def _related_snippets(memory: Memory, store: GraphStore) -> list[str]:
+-    """Return short content snippets from entity-linked memories."""
++async def _related_snippets(memory: Memory, store: GraphStore, user_id: UUID) -> list[str]:
++    """Return short content snippets from entity-linked memories the user can access."""
+     if not memory.entity_refs:
+         return []
+     snippets: list[str] = []
+@@ -27,6 +28,8 @@ async def _related_snippets(memory: Memory, store: GraphStore) -> list[str]:
+         for rel in related:
+             if rel.id in seen_ids:
+                 continue
++            if not await store.can_access(rel, user_id):
++                continue
+             seen_ids.add(rel.id)
+             snippets.append(rel.content[:120])
+             if len(snippets) >= _MAX_RELATED:
+@@ -41,8 +44,8 @@ class Augmenter:
+         self._store = store
+ 
+     @node("retrieval.augment")
+-    async def augment_bundle(self, bundle: ContextBundle) -> list[AugmentedMemory]:
+-        """Return all bundle memories as AugmentedMemory; semantic ones get related snippets."""
++    async def augment_bundle(self, bundle: ContextBundle, user_id: UUID) -> list[AugmentedMemory]:
++        """Return all bundle memories as AugmentedMemory; semantic ones get accessible related snippets."""
+         all_memories = (
+             bundle.enterprise_memories
+             + bundle.role_memories
+@@ -52,7 +55,7 @@ class Augmenter:
+         results: list[AugmentedMemory] = []
+         for memory in all_memories:
+             if memory.kind == MemoryKind.semantic:
+-                snippets = await _related_snippets(memory, self._store)
++                snippets = await _related_snippets(memory, self._store, user_id)
+             else:
+                 snippets = []
+             results.append(AugmentedMemory(memory=memory, related_snippets=snippets))
+diff --git a/kaiju_memory/retrieval/pipeline.py b/kaiju_memory/retrieval/pipeline.py
+index 37fc72b..fb9fd4a 100644
+--- a/kaiju_memory/retrieval/pipeline.py
++++ b/kaiju_memory/retrieval/pipeline.py
+@@ -92,7 +92,7 @@ class RetrievalPipeline:
+         )
+ 
+         t_aug = time.monotonic()
+-        augmented = await self._augmenter.augment_bundle(bundle)
++        augmented = await self._augmenter.augment_bundle(bundle, query.user_id)
+         obs.augmenter_duration.record(time.monotonic() - t_aug, attrs)
+ 
+         t_pr = time.monotonic()

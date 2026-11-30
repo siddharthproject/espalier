@@ -1,0 +1,19 @@
+diff --git a/kaiju_memory/graph/backend.py b/kaiju_memory/graph/backend.py
+index ea32954..949829a 100644
+--- a/kaiju_memory/graph/backend.py
++++ b/kaiju_memory/graph/backend.py
+@@ -114,11 +114,12 @@ class InMemoryBackend(GraphBackend):
+         return None
+ 
+     async def get_memories_for_entity(self, entity_id: UUID) -> list[Memory]:
+-        memory_ids = {
++        # dict.fromkeys dedupes in edge order; a set would order by random UUID hashes
++        memory_ids = dict.fromkeys(
+             from_id
+             for from_id, to_id, rel_type, _ in self._edges
+             if rel_type == "REFERENCES" and to_id == entity_id
+-        }
++        )
+         return [self._memories[mid] for mid in memory_ids if mid in self._memories]
+ 
+     async def save_edge(

@@ -1,0 +1,16 @@
+[project]
+name = "semantic-os"
+version = "0.0.1"
+description = "Check that code follows its design, and show the evidence on the design."
+requires-python = ">=3.12"
+dependencies = []
+
+[project.scripts]
+sos = "semantic_os.commands:main"
+
+[build-system]
+requires = ["setuptools>=68"]
+build-backend = "setuptools.build_meta"
+
+[tool.setuptools]
+packages = ["semantic_os"]
