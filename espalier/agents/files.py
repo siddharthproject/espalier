@@ -1,6 +1,6 @@
 """What the studio may show from the project, read-only. Built from design/file_view.mmd.
 
-The studio is an IDE for designs: you can read anything in the project (code, checks, receipts),
+The studio is an IDE for designs: you can read anything in the project (code, rules, tests, receipts),
 but it never shows files outside the project, Espalier's own private state, or anything
 that looks like a secret.
 """

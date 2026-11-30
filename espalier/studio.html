@@ -80,7 +80,7 @@ iframe.receipt{width:100%;height:100%;border:none;background:#fff}
 .ti .lbl{overflow:hidden;text-overflow:ellipsis;flex:1;min-width:0} .ti .meta{color:var(--muted);font-size:11px}
 .od{display:inline-block;width:8px;height:8px;border-radius:50%;flex:none}
 .od-stated{background:#2f5bd3} .od-filled{background:#1e8449} .od-assumed{background:#d68910} .od-open{background:transparent;border:1.5px dashed #8e44ad}
-.vk{font-size:11px;font-weight:700} .vk-tested{color:var(--add)} .vk-failed,.vk-undeclared{color:var(--rem)} .vk-unchecked{color:var(--muted)} .vk-not_run,.vk-not_annotated{color:var(--chg)}
+.vk{font-size:11px;font-weight:700} .vk-tested,.vk-verified{color:var(--add)} .vk-failed,.vk-undeclared{color:var(--rem)} .vk-unchecked,.vk-no_rule{color:var(--muted)} .vk-not_run,.vk-not_annotated{color:var(--chg)}
 
 /* inspector */
 .insp{background:var(--side);border-left:1px solid var(--line);overflow:auto;min-width:0;padding:0 0 20px}
@@ -90,7 +90,7 @@ iframe.receipt{width:100%;height:100%;border:none;background:#fff}
 .rules{list-style:none;padding:0;margin:4px 0} .rules li{display:flex;gap:6px;align-items:flex-start;padding:3px 0}
 .rules li span.t{flex:1} .x{border:none;background:none;color:var(--muted);padding:0 3px} .x:hover{color:var(--rem);background:none}
 .verdict{display:inline-block;padding:0 7px;border-radius:9px;font-size:11.5px;border:1px solid var(--line)}
-.v-tested{color:var(--add);border-color:var(--add)} .v-failed,.v-undeclared{color:var(--rem);border-color:var(--rem)} .v-unchecked{color:var(--muted)} .v-not_run,.v-not_annotated{color:var(--chg);border-color:var(--chg)}
+.v-tested,.v-verified{color:var(--add);border-color:var(--add)} .v-failed,.v-undeclared{color:var(--rem);border-color:var(--rem)} .v-unchecked,.v-no_rule{color:var(--muted)} .v-not_run,.v-not_annotated{color:var(--chg);border-color:var(--chg)}
 .o{display:inline-block;padding:0 6px;border-radius:9px;font-size:11px;border:1.5px solid}
 .o-stated{color:#2f5bd3;border-color:#2f5bd3} .o-filled{color:var(--add);border-color:var(--add)} .o-assumed{color:var(--chg);border-color:var(--chg)} .o-open{color:var(--open);border-color:var(--open);border-style:dashed}
 .dec{display:flex;gap:6px;align-items:baseline;padding:2px 0} .dec .t{flex:1}
@@ -118,6 +118,33 @@ pre.log{margin:0;padding:8px 12px;font:11.5px/1.5 ui-monospace,Menlo,monospace;w
 .status.bad{background:var(--rem)} .status.warn{background:#9a6a12} .status span{padding:0 8px;cursor:pointer;white-space:nowrap} .status span:hover{background:rgba(255,255,255,.15)}
 .status .grow{flex:1;cursor:default} .status .grow:hover{background:none}
 
+/* welcome + dialogs */
+body.noproject .activity,body.noproject .side,body.noproject .gutter,body.noproject .insp,body.noproject .panel,body.noproject .tabs,body.noproject .crumbbar,body.noproject .legend,body.noproject .hgutter,body.noproject .projonly{display:none!important}
+body.noproject .work{grid-template-columns:minmax(0,1fr)} body.noproject .center{grid-template-rows:minmax(0,1fr) 0 0} body.noproject .editrow{grid-template-columns:minmax(0,1fr) 0 0}
+.welcome{max-width:1060px;margin:0 auto;padding:42px 40px 30px}
+.wl-head{display:flex;gap:16px;align-items:center;margin-bottom:28px} .wl-logo{font-size:40px;line-height:1}
+.wl-head h1{margin:0;font-size:28px;font-weight:600;letter-spacing:-.01em} .wl-cols{display:grid;grid-template-columns:minmax(240px,320px) 1fr;gap:48px}
+@media (max-width:900px){.wl-cols{grid-template-columns:1fr;gap:20px}}
+.welcome h3{font-size:12px;letter-spacing:.06em;text-transform:uppercase;color:var(--muted);margin:22px 0 8px;font-weight:600} .welcome h3:first-child{margin-top:0}
+.wl-act{display:flex;gap:8px;align-items:center;padding:5px 0;font-size:14px}
+.wl-recent{display:flex;gap:8px;align-items:baseline;padding:3px 0} .wl-recent .p{color:var(--muted);font-size:12px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;flex:1;min-width:0}
+.wl-recent .x{visibility:hidden} .wl-recent:hover .x{visibility:visible}
+.wl-steps{display:grid;grid-template-columns:repeat(3,1fr);gap:10px} @media (max-width:900px){.wl-steps{grid-template-columns:1fr}}
+.wl-card{border:1px solid var(--line);border-radius:8px;padding:10px 12px;background:var(--side)} .wl-card b{display:block;margin-bottom:3px}
+.wl-walk{display:grid;grid-template-columns:repeat(2,1fr);gap:8px} .wl-walk .wl-card{cursor:pointer} .wl-walk .wl-card:hover{border-color:var(--accent)}
+.wl-walk .wl-card.off{cursor:default;opacity:.6} .wl-walk .wl-card.off:hover{border-color:var(--line)}
+.wl-keys{display:grid;grid-template-columns:auto 1fr;gap:4px 12px;font-size:12.5px}
+.dlg{position:fixed;inset:0;background:rgba(0,0,0,.3);display:none;z-index:25} .dlg.on{display:block}
+.dlgbox{width:min(620px,94vw);margin:60px auto 0;background:var(--bg);border:1px solid var(--line);border-radius:10px;box-shadow:0 14px 44px rgba(0,0,0,.3);overflow:hidden}
+.dlgbox h2{font-size:15px;margin:0;padding:12px 16px;border-bottom:1px solid var(--line)} .dlgbody{padding:12px 16px}
+.dlglist{height:280px;overflow:auto;border:1px solid var(--line);border-radius:6px;margin-top:8px;background:var(--side)}
+.dlgitem{display:flex;gap:8px;align-items:center;padding:4px 10px;cursor:pointer} .dlgitem:hover{background:var(--hover)} .dlgitem.on{background:var(--sel)}
+.dlgitem .tag{margin-left:auto;font-size:11px;color:var(--add);border:1px solid var(--add);border-radius:9px;padding:0 6px}
+.dlgfoot{display:flex;gap:8px;align-items:center;padding:10px 16px;border-top:1px solid var(--line)}
+.projmenu{position:fixed;top:36px;left:8px;background:var(--bg);border:1px solid var(--line);border-radius:8px;box-shadow:0 8px 28px rgba(0,0,0,.2);padding:4px 0;display:none;z-index:22;min-width:220px}
+.projmenu.on{display:block} .projmenu div{padding:5px 14px;cursor:pointer} .projmenu div:hover{background:var(--hover)} .projmenu hr{border:none;border-top:1px solid var(--line);margin:4px 0}
+.top .brand{cursor:pointer}
+
 /* palette, toast */
 .pal{position:fixed;inset:0;background:rgba(0,0,0,.25);display:none;z-index:20} .pal.on{display:block}
 .palbox{width:min(640px,92vw);margin:70px auto 0;background:var(--bg);border:1px solid var(--line);border-radius:9px;box-shadow:0 12px 40px rgba(0,0,0,.25);overflow:hidden}
@@ -133,18 +160,19 @@ pre.log{margin:0;padding:8px 12px;font:11.5px/1.5 ui-monospace,Menlo,monospace;w
 </style></head><body>
 <div class="app">
   <div class="top">
-    <span class="brand">Espalier <span class="proj" id="proj"></span></span>
+    <span class="brand" id="brand" title="Project: welcome, open, new, close">🌿 Espalier <span class="proj" id="proj"></span> ▾</span>
     <div class="cmd" id="cmdbtn">⌕ <span>Go to a box, file or command, or describe a change…</span><kbd>⌘K</kbd></div>
-    <select id="planmode" title="How the agent plans: what it may decide on its own"></select>
+    <span class="projonly" style="display:contents"><select id="planmode" title="How the agent plans: what it may decide on its own"></select>
     <button id="planbtn" title="The agent fills in how each box works (inner layers, decisions), without code">▶ Plan</button>
     <select id="agent" title="Which agent plans and builds"><option value="claude">Claude Code</option><option value="codex">Codex</option><option value="handoff">my own agent</option></select>
-    <button class="primary" id="buildbtn">▶ Build</button>
+    <button class="primary" id="buildbtn">▶ Build</button></span>
   </div>
   <div class="work">
     <div class="activity" id="activity">
       <button data-s="design" title="Design (your flows, their boxes and inner layers)">◇</button>
       <button data-s="files" title="Files">▤</button>
       <button data-s="changes" title="Not built yet">±<span class="badge" id="b-changes" hidden></span></button>
+      <button data-s="tests" title="Tests: run on demand, or move into the compiler">⚗<span class="badge" id="b-tests" hidden></span></button>
       <button data-s="versions" title="Versions">⏱</button>
       <button data-s="questions" title="Questions for you">?<span class="badge" id="b-questions" hidden></span></button>
     </div>
@@ -172,6 +200,8 @@ pre.log{margin:0;padding:8px 12px;font:11.5px/1.5 ui-monospace,Menlo,monospace;w
 </div>
 <div class="pal" id="pal"><div class="palbox"><input id="palin" placeholder="Type a box, file or command. Anything else becomes a design change." autocomplete="off"><div class="palitems" id="palitems"></div></div></div>
 <div class="toast" id="toast"></div>
+<div class="projmenu" id="projmenu"></div>
+<div class="dlg" id="dlg"><div class="dlgbox"><h2 id="dlgtitle"></h2><div class="dlgbody" id="dlgbody"></div><div class="dlgfoot" id="dlgfoot"></div></div></div>
 <script src="https://cdn.jsdelivr.net/npm/mermaid@10.9.1/dist/mermaid.min.js"></script>
 <script>
 const TOKEN = "__TOKEN__";
@@ -181,6 +211,7 @@ const store = {get(k,d){ try{ const v = localStorage.getItem("esp."+k); return v
                set(k,v){ try{ localStorage.setItem("esp."+k, JSON.stringify(v)); }catch{} }};
 
 // ---- state -------------------------------------------------------------------------------
+let sessionShown = false;
 let S = null, FILES = {files:[], code:"src", rules:"", harness:"", designs:"design"}, lastState = "", busy = false, renderSeq = 0;
 let side = store.get("side", "design"), ptab = store.get("ptab", "problems"), panelOpen = store.get("panelOpen", true);
 let lens = store.get("lens", {check:true, origin:true, draft:true}), editMode = store.get("editMode", "diagram");
@@ -209,27 +240,31 @@ function checkFor(name){ const d = D(name); return d?.check || null; }
 function nodeFor(design, stepId){ const c = checkFor(design); return c?.nodes?.find(n=>n.id===`${design}.${stepId}`) || null; }
 function designOfFile(path){ return allDesigns().find(d=>d.file===path)?.name || null; }
 const verdictOf = (design, step) => nodeFor(design, step)?.verdict?.replace(" ","_") || null;
-const VMARK = {tested:"✓", failed:"✗", undeclared:"✗", unchecked:"○", not_run:"!", not_annotated:"!"};
+const VMARK = {tested:"✓", verified:"✓", failed:"✗", undeclared:"✗", unchecked:"○", no_rule:"○", not_run:"!", not_annotated:"!"};
 
 async function load(force){
   let text;
   try{ text = await (await fetch("/api/state")).text(); }catch{ return; }
   if(text === lastState && !force) return;
   const typing = ["INPUT","TEXTAREA","SELECT"].includes(document.activeElement?.tagName);
-  lastState = text; S = JSON.parse(text);
-  if(!tabs.length && S.flows.length) openTab({kind:"design", name:S.flows[0].name}, false);
+  const before = S?.root; lastState = text; S = JSON.parse(text);
+  document.body.classList.toggle("noproject", !!S.welcome);
+  if(S.welcome){ tabs = []; active = -1; renderWelcomeMode(); return; }
+  if(before !== S.root){ tabs = []; active = -1; selected = null; FILES = {files:[], code:"src", rules:"", harness:"", designs:"design"}; loadFiles(); }
+  if(!tabs.length && S.flows.length){ openTab({kind:"design", name:S.flows[0].name}, false);
+    if(store.get("welcome.show", true) && !sessionShown){ sessionShown = true; tabs.unshift({kind:"welcome", name:"welcome"}); active = 0; } }
   tabs = tabs.filter(t=>t.kind!=="design" || D(t.name)); if(active>=tabs.length) active = tabs.length-1;
   if(typing && !force){ renderChrome(); return; }  // don't pull the page out from under someone typing
   render();
 }
-async function loadFiles(){ try{ const next = await get("/api/files"); const changed = JSON.stringify(next)!==JSON.stringify(FILES); FILES = next; if(changed && S) renderSide(); }catch{} }
+async function loadFiles(){ if(!S || S.welcome) return; try{ const next = await get("/api/files"); const changed = JSON.stringify(next)!==JSON.stringify(FILES); FILES = next; if(changed && S) renderSide(); }catch{} }
 async function fileText(path){
   if(textCache[path] && Date.now()-textCache[path].at < 4000) return textCache[path].view;
   const view = await get("/api/file?path="+encodeURIComponent(path)); textCache[path] = {view, at:Date.now()}; return view;
 }
 
 // ---- tabs --------------------------------------------------------------------------------
-const tabKey = t => t.kind+":"+(t.name||t.path||t.n||"");
+const tabKey = t => t.kind+":"+(t.id||t.name||t.path||t.n||"");
 function openTab(t, draw=true){
   const i = tabs.findIndex(x=>tabKey(x)===tabKey(t));
   if(i>=0){ tabs[i] = {...tabs[i], ...t}; active = i; } else { tabs.push(t); active = tabs.length-1; }
@@ -247,16 +282,20 @@ function tabTitle(t){
   if(t.kind==="receipt") return `<span>✓</span> receipt · ${esc(t.label||t.name)}`;
   if(t.kind==="diff") return `<span>±</span> ${esc(D(t.name)?.layer? D(t.name).box : t.name)} · draft vs built`;
   if(t.kind==="version") return `<span>⏱</span> v${t.n}`;
+  if(t.kind==="test"){ const x = testById(t.id); return `<span>⚗</span> ${esc(x?.name || t.id.split("::").pop())}`; }
+  if(t.kind==="newtest") return `<span>⚗</span> new test`;
+  if(t.kind==="welcome") return `<span>🌿</span> Welcome`;
   return "?";
 }
 
 // ---- render ------------------------------------------------------------------------------
-function render(){ if(!S) return; renderChrome(); renderSide(); renderTabs(); renderEditor(); renderInspector(); renderPanel(); }
+function render(){ if(!S) return; if(S.welcome) return renderWelcomeMode(); renderChrome(); renderSide(); renderTabs(); renderEditor(); renderInspector(); renderPanel(); }
 function renderChrome(){
-  $("proj").textContent = "· " + S.name;
+  $("proj").textContent = S.welcome ? "" : "· " + S.name;
   document.querySelectorAll("#activity button").forEach(b=>b.classList.toggle("on", b.dataset.s===side));
   const pending = allDesigns().reduce((n,d)=>n+(d.changes?.length||0),0), qs = (S.questions||[]).length;
   $("b-changes").hidden = !pending; $("b-changes").textContent = pending; $("b-questions").hidden = !qs; $("b-questions").textContent = qs;
+  const failing = (S.tests||[]).filter(t=>t.last && t.last.status!=="passed").length; $("b-tests").hidden = !failing; $("b-tests").textContent = failing;
   const pm = $("planmode"); if(!pm.options.length) pm.innerHTML = Object.entries(S.plan_modes||{}).map(([k,v])=>`<option value="${k}" title="${esc(v)}">${{ask:"Ask me everything",mixed:"Ask about behavior",auto:"Decide everything"}[k]||k}</option>`).join("");
   if(document.activeElement!==pm && !pm.dataset.touched) pm.value = S.plan?.mode || "mixed";
   const ag = $("agent"); if(document.activeElement!==ag && !ag.dataset.touched) ag.value = S.config.agent || "claude";
@@ -269,7 +308,7 @@ function renderStatus(){
   const b = S.build, st = $("status"), v = S.versions[0];
   const pending = allDesigns().reduce((n,d)=>n+(d.changes?.length||0),0);
   const probs = problems(), errs = probs.filter(p=>p.sev==="error").length, warns = probs.filter(p=>p.sev==="warn").length;
-  const buildText = {running:`⟳ building, round ${b.round}`, checking:"⟳ checking", waiting_for_agent:"⏸ waiting for your agent", ready:"✓ checks pass: approve?", passed:"build recorded", failed:"✗ checks failed", error:"✗ build error", idle:"build idle"}[b.status] || b.status;
+  const buildText = {running:`⟳ building, round ${b.round}`, checking:"⟳ compiling", waiting_for_agent:"⏸ waiting for your agent", ready:"✓ compiles: approve?", passed:"build recorded", failed:"✗ doesn't compile", error:"✗ build error", idle:"build idle"}[b.status] || b.status;
   st.className = "status" + (["failed","error"].includes(b.status) || errs ? " bad" : ["running","checking","waiting_for_agent","ready"].includes(b.status) ? " warn" : "");
   const checked = S.flows.map(f=>f.check).filter(Boolean);
   st.innerHTML = `<span data-go="versions">⏱ ${v?`v${v.number}`:"no version yet"}</span>
@@ -278,7 +317,7 @@ function renderStatus(){
     <span data-go="problems">✗ ${errs} ⚠ ${warns}</span>
     <span class="grow"></span>
     <span data-go="agent">agent: ${esc({claude:"Claude Code",codex:"Codex",handoff:"hand-off"}[$("agent").value]||$("agent").value)}</span>
-    <span data-go="checks">${checked.length?`checks: ${checked.filter(c=>c.passed).length}/${S.flows.length} flows pass`:"not checked"}</span>
+    <span data-go="checks">${checked.length?`compiler: ${checked.filter(c=>c.passed).length}/${S.flows.length} flows compile`:"not compiled"}</span>
     <span data-go="theme" title="Light / dark">◐</span><span data-go="pal">⌘K</span>`;
   st.querySelectorAll("span[data-go]").forEach(s=>s.onclick=()=>{ const g=s.dataset.go;
     if(g==="versions"||g==="changes"){ side=g; store.set("side",side); render(); }
@@ -290,10 +329,11 @@ function renderStatus(){
 function renderSide(){
   const el = $("side");
   if(side==="design") el.innerHTML = `<h3><span class="grow">Design</span><a id="newflow" title="Add a flow">＋</a></h3><div class="tree" id="tree">${S.flows.map(f=>treeDesign(f, 0)).join("") || `<div class="empty small">No flows yet.</div>`}</div>
-    <h3>Project</h3><div class="tree">${["code","rules","harness"].map(k=>FILES[k]?`<div class="ti" data-file="${esc(FILES[k])}" style="padding-left:10px"><span class="ic">▤</span><span class="lbl">${esc(FILES[k])}</span><span class="meta">${k==="code"?"code":k==="rules"?"rule checks":"test world"}</span></div>`:"").join("")}</div>`;
+    <h3>Project</h3><div class="tree">${["code","rules","harness"].map(k=>FILES[k]?`<div class="ti" data-file="${esc(FILES[k])}" style="padding-left:10px"><span class="ic">▤</span><span class="lbl">${esc(FILES[k])}</span><span class="meta">${k==="code"?"code":k==="rules"?"rule definitions":"test world"}</span></div>`:"").join("")}</div>`;
   else if(side==="files") el.innerHTML = `<h3><span class="grow">Files</span><a id="refreshfiles" title="Refresh">⟳</a></h3><div class="tree">${fileTree()}</div>`;
   else if(side==="changes") el.innerHTML = sideChanges();
   else if(side==="versions") el.innerHTML = sideVersions();
+  else if(side==="tests") el.innerHTML = sideTests();
   else if(side==="questions") el.innerHTML = `<h3>Questions for you</h3>${questionCards()}`;
   wireSide(el);
 }
@@ -332,6 +372,7 @@ function wireSide(el){
   el.querySelectorAll(".ti").forEach(row=>{
     row.onclick = e => { const tog = row.dataset.tog;
       if(tog && (e.target.classList.contains("tw") || (!row.dataset.design && !row.dataset.file))){ expanded[tog] = !(expanded[tog] ?? (!tog.startsWith("s:") && !tog.startsWith("d:"))); store.set("expanded", expanded); renderSide(); return; }
+      if(row.dataset.test){ openTab({kind:"test", id:row.dataset.test}); return; }
       if(row.dataset.design){ openDesign(row.dataset.design, row.dataset.step || null); return; }
       if(row.dataset.file) openFile(row.dataset.file); };
     row.ondblclick = () => { const st = row.dataset.step && D(row.dataset.design)?.steps.find(s=>s.id===row.dataset.step); if(st?.inner) openDesign(st.inner); };
@@ -339,6 +380,8 @@ function wireSide(el){
   if($("newflow")) $("newflow").onclick = ()=>{ const n=prompt("Name of the new flow (e.g. checkout)"); if(n) act(()=>api("/api/flows",{name:n}).then(r=>openDesign(r.flow)), "Flow added"); };
   if($("refreshfiles")) $("refreshfiles").onclick = loadFiles;
   wireQuestions(el); wireChangesSide(el); wireVersionsSide(el);
+  if($("newtest")) $("newtest").onclick = ()=>openTab({kind:"newtest", name:"new"});
+  if($("runall")) $("runall").onclick = runAllTests;
 }
 function sideChanges(){
   const pend = allDesigns().filter(d=>d.changes?.length);
@@ -405,6 +448,9 @@ function renderEditor(){
     content.innerHTML = `<iframe class="receipt" src="${esc(t.src)}"></iframe>`; return; }
   if(t.kind==="diff") return renderDiffTab(t);
   if(t.kind==="version") return renderVersionTab(t);
+  if(t.kind==="test") return renderTestTab(t);
+  if(t.kind==="newtest") return renderNewTest(t);
+  if(t.kind==="welcome"){ bar.innerHTML = ""; content.innerHTML = welcomeHtml(true); wireWelcome(content, true); return; }
 }
 
 function crumbsFor(name){
@@ -418,7 +464,7 @@ function renderDesignTab(t){
   if(!d){ content.innerHTML = `<div class="empty">This design no longer exists.</div>`; return; }
   const sel = selected && d.steps.find(s=>s.id===selected);
   bar.innerHTML = `<div class="crumbs">${crumbsFor(d.name)}${sel?` › <b>${esc(sel.label)}</b>`:""} <span class="muted">· ${esc(d.file||"")}${d.layer?` · inner layer (${esc(d.summary)})`:" · your design"}</span></div>
-    <span class="lens" title="What to show on the diagram">${[["check","✓ check","fill: last check result"],["origin","◐ who decided","border: who decided it"],["draft","± draft","dashes: not built yet"]].map(([k,l,tip])=>`<button data-lens="${k}" class="${lens[k]?"on":""}" title="${tip}">${l}</button>`).join("")}</span>
+    <span class="lens" title="What to show on the diagram">${[["check","✓ compiled","fill: last compile result"],["origin","◐ who decided","border: who decided it"],["draft","± draft","dashes: not built yet"]].map(([k,l,tip])=>`<button data-lens="${k}" class="${lens[k]?"on":""}" title="${tip}">${l}</button>`).join("")}</span>
     <span class="seg">${[["diagram","Diagram"],["split","Split"],["text","Text"]].map(([k,l])=>`<button data-mode="${k}" class="${editMode===k?"on":""}">${l}</button>`).join("")}</span>`;
   bar.querySelectorAll("a[data-crumb]").forEach(a=>a.onclick=()=>openDesign(a.dataset.crumb));
   bar.querySelectorAll("button[data-lens]").forEach(b=>b.onclick=()=>{ lens[b.dataset.lens]=!lens[b.dataset.lens]; store.set("lens",lens); renderEditor(); });
@@ -433,13 +479,13 @@ function renderDesignTab(t){
 }
 
 function palette(){ const dark = document.documentElement.dataset.theme==="dark" || (!document.documentElement.dataset.theme && matchMedia("(prefers-color-scheme: dark)").matches);
-  return dark ? {text:"#ecebe6", base:"#262624", neutral:"#7d7d78", fill:{tested:"#183d26", failed:"#4d1f1b", undeclared:"#4d1f1b", unchecked:"#2a2a28", not_run:"#4a3a14", not_annotated:"#4a3a14"},
+  return dark ? {text:"#ecebe6", base:"#262624", neutral:"#7d7d78", fill:{tested:"#183d26", verified:"#183d26", failed:"#4d1f1b", undeclared:"#4d1f1b", unchecked:"#2a2a28", no_rule:"#2a2a28", not_run:"#4a3a14", not_annotated:"#4a3a14"},
                  stroke:{stated:"#7c9cff", filled:"#4cc27a", assumed:"#e9a93b", open:"#c48be0"}, dark:true}
-              : {text:"#111", base:"#ffffff", neutral:"#8a8a85", fill:{tested:"#dff5e3", failed:"#fde2e1", undeclared:"#fde2e1", unchecked:"#f1f1ef", not_run:"#fff4d6", not_annotated:"#fff4d6"},
+              : {text:"#111", base:"#ffffff", neutral:"#8a8a85", fill:{tested:"#dff5e3", verified:"#dff5e3", failed:"#fde2e1", undeclared:"#fde2e1", unchecked:"#f1f1ef", no_rule:"#f1f1ef", not_run:"#fff4d6", not_annotated:"#fff4d6"},
                  stroke:{stated:"#2f5bd3", filled:"#1e8449", assumed:"#b9770e", open:"#8e44ad"}, dark:false}; }
 
 function designSource(d){
-  // one diagram, three overlays: fill = last check, border colour = who decided, dashes = not built yet
+  // one diagram, three overlays: fill = last compile, border colour = who decided, dashes = not built yet
   const P = palette(); const diff = {};
   let base;
   if(lens.draft && d.built && d.diagram){
@@ -465,7 +511,7 @@ function designSource(d){
 }
 function legendFor(d){
   const P = palette(), bits = [];
-  if(lens.check) bits.push(d.check ? [["tested","checked by rules"],["unchecked","ran, no rule"],["failed","failed"],["not_run","never ran / no code"]].map(([k,l])=>`<span><span class="sw" style="background:${P.fill[k]};border-color:${P.fill[k]}"></span>${l}</span>`).join("") + ` <span>${esc(d.check.summary||"")}</span>` : `<span>not checked yet</span>`);
+  if(lens.check) bits.push(d.check ? [["verified","verified by rules"],["no_rule","ran, no rule"],["failed","doesn't compile"],["not_run","never ran / no code"]].map(([k,l])=>`<span><span class="sw" style="background:${P.fill[k]};border-color:${P.fill[k]}"></span>${l}</span>`).join("") + ` <span>${esc(d.check.summary||"")}</span>` : `<span>not compiled yet</span>`);
   if(lens.origin) bits.push([["stated","you"],["filled","agent filled"],["assumed","agent assumed"],["open","open question"]].map(([k,l])=>`<span><span class="sw" style="border-color:${P.stroke[k]}"></span>${l}</span>`).join(""));
   if(lens.draft && d.built && d.changes.length) bits.push(`<span>dashed = new, dotted = changed, ✕ = removed (not built yet)</span>`);
   if(d.steps.some(s=>s.inner)) bits.push(`<span>thick border = has an inner layer (double-click)</span>`);
@@ -555,12 +601,12 @@ async function goToCode(design, stepId){ const loc = await codeLocation(design, 
 async function goToRule(design, stepId, text){
   const id = stepId ? `${design}.${stepId}` : design;
   const v = await fileText(FILES.rules).catch(()=>null);
-  if(!v || v.error) return toast("No rule checks file yet.");
+  if(!v || v.error) return toast("No rule definitions file yet.");
   const norm = s => s.toLowerCase().replace(/\s+/g," ").trim();
   const lines = v.text.split("\n");
   let i = lines.findIndex(l=>l.includes(`"${id}"`) && /@rule\(/.test(l) && (!text || norm(l).includes(norm(text).slice(0,40))));
   if(i<0) i = lines.findIndex(l=>l.includes(`"${id}"`) && /@rule\(/.test(l));
-  if(i<0) return toast(`No check is written for this rule yet (esp scaffold writes a failing stub).`);
+  if(i<0) return toast(`No definition is written for this rule yet (esp scaffold writes a failing stub).`);
   openTab({kind:"file", path:FILES.rules, line:i+1});
 }
 function goToEvidence(design, stepId){ openReceipt(design, null, stepId ? `node-${encodeURIComponent(design+"."+stepId)}` : null); }
@@ -594,7 +640,7 @@ function renderVersionTab(t){
   bar.innerHTML = `<div class="crumbs">versions › <b>v${v.number}</b> <span class="muted">· ${esc(v.commit.slice(0,8))} · ${esc(v.created_at.replace("T"," ").slice(0,16))}</span></div>${isCurrent?`<span class="small muted">current</span>`:`<button id="rollback">Roll back to v${v.number}</button>`}`;
   const flows = Object.keys(v.designs);
   content.innerHTML = `<div class="vcard"><h1>Version ${v.number}${v.rollback_of?` · rollback to v${v.rollback_of}`:""}</h1>
-    <div class="small muted">approved by ${esc(v.approved_by||"?")}${v.approved_via?` (${esc(v.approved_via)})`:""}${v.attempts?` · after ${v.attempts} failed check(s)`:""}</div>
+    <div class="small muted">approved by ${esc(v.approved_by||"?")}${v.approved_via?` (${esc(v.approved_via)})`:""}${v.attempts?` · after ${v.attempts} failed compile(s)`:""}</div>
     ${v.note?`<p>“${esc(v.note)}”</p>`:""}
     <h4>Receipts</h4><div class="row">${Object.entries(v.receipts).map(([f,r])=>`<button data-vr="${esc(f)}">${r.passed?"✓":"✗"} ${esc(f)}</button>`).join("")}</div>
     <h4 style="margin-top:12px">Design changes in this version</h4><ul class="plist small">${v.summary.slice(0,40).map(s=>`<li>${esc(s)}</li>`).join("")}${v.summary.length>40?`<li class="muted">+${v.summary.length-40} more</li>`:""}</ul>
@@ -607,13 +653,224 @@ function renderVersionTab(t){
   content.querySelectorAll("[data-vf]").forEach(a=>a.onclick=()=>openFile(a.dataset.vf));
   if($("rollback")) $("rollback").onclick = ()=>{ const foreign = v.foreign||[];
     const warn = foreign.length ? `\n\nThis also undoes ${foreign.length} commit(s) made outside Espalier:\n${foreign.slice(0,6).join("\n")}` : "";
-    if(confirm(`Restore the code and design of v${v.number}? Its checks run first; if they fail, nothing changes. This adds a new version, so you can roll forward again.${warn}`)) act(()=>api("/api/rollback",{version:v.number}), r=>`Rolled back: now v${r.version}`); };
+    if(confirm(`Restore the code and design of v${v.number}? It is compiled first; if it doesn't compile, nothing changes. This adds a new version, so you can roll forward again.${warn}`)) act(()=>api("/api/rollback",{version:v.number}), r=>`Rolled back: now v${r.version}`); };
+}
+
+// ---- welcome, projects -------------------------------------------------------------------
+function renderWelcomeMode(){
+  $("proj").textContent = ""; $("status").className = "status"; $("status").innerHTML = `<span>No project open</span><span class="grow"></span><span data-go="theme">◐</span>`;
+  $("status").querySelector("[data-go=theme]").onclick = toggleTheme;
+  $("content").innerHTML = welcomeHtml(false); wireWelcome($("content"), false);
+}
+const WALKS = [
+  ["design", "Your first flow", "Draw boxes and arrows, and say what must always be true of a box (its rules)."],
+  ["origin", "Who decided what", "Your boxes come first. Click into one to see what an agent filled in, and what it only assumed."],
+  ["build", "Build with an agent", "Claude Code or Codex writes the code inside fences; the compiler verifies it before you approve."],
+  ["tests", "Test behavior", "Write tests in plain Given/When/Then. Run them on demand; move small ones into the compiler."],
+  ["agent", "Use your own Claude Code", "Give the agent you already use the guard, a compile before it may stop, and the Espalier tools."],
+  ["versions", "Versions and rollback", "Every approved build is a version with its receipt. Roll back to any of them."],
+];
+function welcomeHtml(inProject){
+  const recent = (S.recent||[]).filter(r=>!inProject || r.path!==S.root);
+  return `<div class="welcome"><div class="wl-head"><div class="wl-logo">🌿</div><div><h1>Espalier</h1>
+      <div class="muted">Design-first programming. You design the flow; coding agents grow the code along it; a behavior compiler deterministically verifies the code implements the design before anything is recorded.</div></div></div>
+    <div class="wl-cols"><div>
+      <h3>Start</h3>
+      <a class="wl-act" data-w="new">＋ New project…</a><a class="wl-act" data-w="open">📂 Open project…</a><a class="wl-act" data-w="example">🌱 Try the example (a checkout flow)</a>
+      ${inProject?`<a class="wl-act" data-w="close">✕ Close ${esc(S.name)}</a>`:""}
+      <h3>Recent</h3>${recent.length ? recent.map(r=>`<div class="wl-recent"><a data-recent="${esc(r.path)}">${esc(r.name)}</a><span class="p" title="${esc(r.path)}">${esc(r.path.replace(S.home||"", "~"))}</span><button class="x" data-forget="${esc(r.path)}" title="Remove from the list">✕</button></div>`).join("")
+        : `<div class="small muted">Projects you open show up here.</div>`}
+    </div><div>
+      <h3>How it works</h3>
+      <div class="wl-steps">
+        <div class="wl-card"><b>1 · Design</b><span class="small">Boxes, arrows and rules in a flow. That's the program you own; the rest is detail an agent fills in, and it shows you which.</span></div>
+        <div class="wl-card"><b>2 · Plan and build</b><span class="small">An agent fills in how each box works, asks what it can't decide, then writes the code inside fences.</span></div>
+        <div class="wl-card"><b>3 · Compile and approve</b><span class="small">The compiler runs the code against the design and writes a receipt. You approve; it becomes a version.</span></div>
+      </div>
+      <h3>Walkthroughs ${inProject?"":`<span class="small muted" style="text-transform:none;letter-spacing:0">(open a project to start one)</span>`}</h3>
+      <div class="wl-walk">${WALKS.map(([k,t,d])=>`<div class="wl-card ${inProject?"":"off"}" data-walk="${k}"><b>${esc(t)}</b><span class="small muted">${esc(d)}</span></div>`).join("")}</div>
+      <h3>Keyboard</h3>
+      <div class="wl-keys"><kbd>⌘K</kbd><span>go to any box, file, test or command, or describe a change</span><kbd>⌘J</kbd><span>bottom panel (problems, session, output)</span>
+        <kbd>⌘B</kbd><span>side bar</span><kbd>← → ↑ ↓</kbd><span>move between boxes</span><kbd>Enter</kbd><span>open a box's inner layer</span><kbd>g · e</kbd><span>a box's code · its evidence</span></div>
+    </div></div>
+    <div style="margin-top:26px" class="small muted"><label><input type="checkbox" id="wlshow" ${store.get("welcome.show", true)?"checked":""}> Show this when a project opens</label></div></div>`;
+}
+function wireWelcome(el, inProject){
+  el.querySelectorAll("[data-w]").forEach(a=>a.onclick=()=>{ const w = a.dataset.w; if(w==="close") closeProject(); else openDialog(w); });
+  el.querySelectorAll("[data-recent]").forEach(a=>a.onclick=()=>projectAction("open", {path:a.dataset.recent}));
+  el.querySelectorAll("[data-forget]").forEach(b=>b.onclick=()=>act(()=>api("/api/forget",{path:b.dataset.forget})));
+  if($("wlshow")) $("wlshow").onchange = e => store.set("welcome.show", e.target.checked);
+  if(!inProject) return;
+  el.querySelectorAll("[data-walk]").forEach(c=>c.onclick=()=>walk(c.dataset.walk));
+}
+function walk(k){
+  const first = S.flows[0]?.name;
+  if(k==="design"){ if(first) openDesign(first); else $("newflow")?.click(); toast("Click a box to see and change it; add a step in the inspector on the right.", 7000); }
+  else if(k==="origin"){ lens.origin = true; store.set("lens", lens); if(first) openDesign(first); toast("Border colour shows who decided: blue you, green the agent, amber an agent guess. Double-click a thick box to open its inner layer.", 9000); }
+  else if(k==="build"){ showPanel("session"); toast("Pick the agent next to ▶ Build at the top, then press it. The Session panel shows the agent at work.", 8000); }
+  else if(k==="tests"){ side = "tests"; store.set("side", side); render(); toast("＋ writes a new test; ▶ runs them. Explorations end with “Then show what happens”.", 8000); }
+  else if(k==="agent"){ navigator.clipboard?.writeText("esp setup"); toast("Run `esp setup` in this project (copied). Restart Claude Code there: it gets the guard, a compile before it may stop, and the Espalier tools.", 10000); }
+  else if(k==="versions"){ side = "versions"; store.set("side", side); render(); }
+}
+function closeProject(){ projectAction("close", {}); }
+async function projectAction(action, body){
+  try{ const r = await api("/api/"+action, body); closeDialog(); lastState = ""; S = null; await load(true);
+    if(r.name) toast(action==="close" ? "Project closed" : `Opened ${r.name}`); }
+  catch(e){ toast(e.message, 8000); }
+}
+let dlg = {mode:"open", path:"", listing:null, picked:null};
+async function openDialog(mode){
+  $("projmenu").classList.remove("on");
+  dlg = {mode, path: S?.welcome ? (S.home||"") : (S?.root ? S.root.split("/").slice(0,-1).join("/") : ""), listing:null, picked:null};
+  $("dlgtitle").textContent = {open:"Open project", new:"New project", example:"Try the example: choose where to put it"}[mode];
+  $("dlg").classList.add("on"); await browseTo(dlg.path);
+}
+function closeDialog(){ $("dlg").classList.remove("on"); }
+async function browseTo(path){
+  try{ dlg.listing = await get("/api/browse?path="+encodeURIComponent(path||"")); }catch(e){ toast(e.message); return; }
+  dlg.path = dlg.listing.path; dlg.picked = null; renderDialog();
+}
+function renderDialog(){
+  const L = dlg.listing, m = dlg.mode;
+  $("dlgbody").innerHTML = `<div class="row"><button data-b="home" title="Home folder">⌂</button><button data-b="up" ${L.parent?"":"disabled"} title="Up">↑</button>
+      <input id="dlgpath" class="grow mono" value="${esc(L.path.replace(S.home||"\u0000","~"))}"><button data-b="go">Go</button></div>
+    ${L.message?`<div class="small s-warn" style="margin-top:6px">${esc(L.message)}</div>`:""}
+    <div class="dlglist">${L.project?`<div class="small" style="padding:6px 10px;color:var(--add)">This folder is an Espalier project.</div>`:""}
+      ${L.folders.map((f,i)=>`<div class="dlgitem" data-i="${i}" title="Open the folder">📁 ${esc(f.name)}${f.project?`<span class="tag">Espalier project</span>${m==="open"?`<button class="primary" data-openi="${i}" style="padding:1px 9px">Open</button>`:""}`:""}</div>`).join("") || `<div class="small muted" style="padding:10px">No folders here.</div>`}</div>
+    ${m==="new"?`<div class="row" style="margin-top:10px"><span class="small" style="width:90px">Name</span><input id="dlgname" class="grow" placeholder="e.g. checkout-service" value="${esc(dlg.name||"")}"></div>
+      <div class="row" style="margin-top:6px"><span class="small" style="width:90px">First flow</span><input id="dlgflow" class="grow" placeholder="e.g. checkout" value="${esc(dlg.flow||"")}"></div>
+      <label class="small" style="display:block;margin-top:6px"><input type="checkbox" id="dlgexisting"> Start the project in the selected folder itself (it already has code)</label>`:""}`;
+  const where = L.path, here = L.path.split("/").pop();
+  const label = m==="open" ? (L.project ? `Open ${esc(here)}` : "Open") : m==="new" ? "Create project" : "Create the example here";
+  const disabled = m==="open" && !L.project;
+  $("dlgfoot").innerHTML = `<span class="small muted grow">${m==="open" ? (disabled ? "Go into a folder, or press Open next to an Espalier project." : "") : `In ${esc(where.replace(S.home||"\u0000","~"))}`}</span><button id="dlgcancel">Cancel</button><button class="primary" id="dlgok" ${disabled?"disabled":""}>${label}</button>`;
+  $("dlgbody").querySelectorAll("[data-b]").forEach(b=>b.onclick=()=>{ const k=b.dataset.b;
+    if(k==="home") browseTo(""); else if(k==="up") browseTo(L.parent); else browseTo($("dlgpath").value.replace(/^~/, S.home||"~")); });
+  $("dlgpath").onkeydown = e => { if(e.key==="Enter") browseTo($("dlgpath").value.replace(/^~/, S.home||"~")); };
+  $("dlgbody").querySelectorAll(".dlgitem").forEach(el=>{ const f = L.folders[+el.dataset.i];
+    el.onclick = e => { if(e.target.dataset.openi!==undefined){ projectAction("open", {path:f.path}); return; } keepNewFields(); browseTo(f.path); }; });
+  $("dlgcancel").onclick = closeDialog;
+  $("dlgok").onclick = ()=>{
+    if(m==="open") return projectAction("open", {path: where});
+    if(m==="example") return projectAction("example", {path: where});
+    keepNewFields(); const existing = $("dlgexisting").checked;
+    if(!existing && !dlg.name?.trim()) return toast("Give the project a name (it becomes a folder)");
+    projectAction("new", {path: where, name: existing ? "" : dlg.name, flow: dlg.flow || dlg.name || "main", existing}); };
+}
+function keepNewFields(){ if($("dlgname")){ dlg.name = $("dlgname").value; dlg.flow = $("dlgflow").value; } }
+function renderProjMenu(){
+  const m = $("projmenu");
+  m.innerHTML = `<div data-m="welcome">🌿 Welcome</div><hr><div data-m="open">📂 Open project…</div><div data-m="new">＋ New project…</div><div data-m="example">🌱 Try the example…</div>
+    ${(S.recent||[]).filter(r=>r.path!==S.root).slice(0,5).map(r=>`<div data-r="${esc(r.path)}" title="${esc(r.path)}">↻ ${esc(r.name)}</div>`).join("")}
+    ${S.welcome?"":`<hr><div data-m="close">✕ Close project</div>`}`;
+  m.querySelectorAll("[data-m]").forEach(d=>d.onclick=()=>{ m.classList.remove("on"); const k = d.dataset.m;
+    if(k==="welcome"){ if(!S.welcome) openTab({kind:"welcome", name:"welcome"}); } else if(k==="close") closeProject(); else openDialog(k); });
+  m.querySelectorAll("[data-r]").forEach(d=>d.onclick=()=>{ m.classList.remove("on"); projectAction("open", {path:d.dataset.r}); });
+}
+$("brand").onclick = e => { e.stopPropagation(); renderProjMenu(); $("projmenu").classList.toggle("on"); };
+document.addEventListener("click", e => { if(!$("projmenu").contains(e.target)) $("projmenu").classList.remove("on"); });
+$("dlg").onclick = e => { if(e.target===$("dlg")) closeDialog(); };
+
+// ---- testing -----------------------------------------------------------------------------
+const LEVELNAME = {compiler:"In the compiler · runs on every compile", kept:"Kept · on demand", scratch:"Run once · not committed"};
+const LEVELWORD = {compiler:"compiler", kept:"on demand", scratch:"run once"};
+function testById(id){ return (S.tests||[]).find(x=>x.id===id); }
+function testMark(t){ const st = t.last?.status;
+  if(!st) return `<span class="vk vk-unchecked" title="not run yet">·</span>`;
+  if(st==="passed") return t.last.undecided ? `<span class="vk s-q" title="nobody decided what it found">?</span>` : `<span class="vk vk-tested">✓</span>`;
+  return `<span class="vk vk-failed" title="${esc(st)}">${st==="undefined"?"?":"✗"}</span>`; }
+function testsFor(design, step){ const id = `${design}.${step}`;
+  return (S.tests||[]).filter(x=>x.boxes.some(b=>b===step||b===id) || (x.last?.touched||[]).includes(id)); }
+function sideTests(){
+  const ts = S.tests || [];
+  return `<h3><span class="grow">Tests</span><a id="runall" title="Run every on-demand test">▶ run all</a>&nbsp;<a id="newtest" title="New test">＋</a></h3>`
+    + ["compiler","kept","scratch"].map(lv=>{ const items = ts.filter(t=>t.level===lv);
+      return `<div class="small muted" style="padding:8px 12px 2px">${LEVELNAME[lv]}</div><div class="tree">${items.map(t=>treeRow({depth:0, icon:testMark(t), label:esc(t.name),
+        meta:`${t.stale.length?`<span class="meta s-warn" title="${esc(t.stale.join(", "))} changed since it last ran">⚠ stale</span>`:""}${t.exploration?`<span class="meta">what-if</span>`:""}`,
+        data:`data-test="${esc(t.id)}"`, on: T()?.kind==="test" && T().id===t.id})).join("") || `<div class="small muted" style="padding:2px 26px">none</div>`}</div>`; }).join("")
+    + `<div class="small muted" style="padding:12px">Tests exercise behavior beyond the design's rules, when you ask. A self-contained test can move into the compiler; then it runs on every compile and changes with the design.</div>`;
+}
+function runAllTests(){ showPanel("problems"); act(()=>api("/api/tests/run",{}), r=>r.results.length ? `${r.results.filter(x=>x.status==="passed").length} of ${r.results.length} tests passed` : "No on-demand tests yet"); }
+function renderTestTab(t){
+  const x = testById(t.id), bar = $("crumbbar"), content = $("content");
+  if(!x){ bar.innerHTML = ""; content.innerHTML = `<div class="empty">This test is no longer here (it may have moved). Find it under ⚗ Tests.</div>`; return; }
+  const editable = x.level !== "compiler";
+  bar.innerHTML = `<div class="crumbs">tests › <b>${esc(x.name)}</b> <span class="muted">· ${esc(x.file)} · ${esc(LEVELNAME[x.level])}</span></div>
+    <button class="primary" id="trun">▶ Run</button>${editable?`<button id="tsave">Save</button>`:""}
+    ${x.level==="scratch"?`<button id="tkeep" title="Commit it with the project; it stays on demand">Keep</button>`:""}
+    ${editable?`<button id="tpromote" title="Run it twice; if it is self-contained, it becomes part of the compiler">Move into compiler</button><button class="danger" id="tdel">Delete</button>`:""}`;
+  content.innerHTML = `<div class="split"><div class="textwrap"><textarea class="src" id="ttext" spellcheck="false" ${editable?"":"readonly"}></textarea>
+      <div class="bar small muted">${editable?"Gherkin. Built-in Then steps verify the recorded runs; Given/When steps come from checks/steps.py.":"Part of the compiler: it changes with the design (move it out to edit it here)."}</div></div>
+    <div style="padding:10px 14px">${testResultHtml(x)}</div></div>`;
+  $("ttext").value = x.text;
+  const go = (fn, ok) => act(fn, ok);
+  $("trun").onclick = ()=>go(()=>api("/api/tests/run",{ids:[x.id]}), r=>`${r.results[0]?.status||"?"}: ${x.name}`);
+  if($("tsave")) $("tsave").onclick = ()=>go(()=>api("/api/tests/save",{id:x.id, text:$("ttext").value}).then(r=>{ t.id = r.id; return r; }), "Saved");
+  if($("tkeep")) $("tkeep").onclick = ()=>go(()=>api("/api/tests/keep",{id:x.id}).then(r=>{ t.id = r.id; return r; }), r=>`Kept in ${r.file}`);
+  if($("tpromote")) $("tpromote").onclick = ()=>go(()=>api("/api/tests/promote",{id:x.id}).then(r=>{ if(r.moved) t.id = `${r.destination}::${x.name}`; return r; }), r=>r.message);
+  if($("tdel")) $("tdel").onclick = ()=>{ if(confirm(`Delete the test “${x.name}”?`)) go(()=>api("/api/tests/delete",{id:x.id}).then(r=>{ closeTab(active); return r; }), "Deleted"); };
+  content.querySelectorAll("[data-res]").forEach(b=>b.onclick=()=>{ const how = b.dataset.res;
+    if(how==="change"){ const box = x.last.undecided.boxes?.slice(-1)[0]; if(box) goToBox(box); setTimeout(()=>$("askin")?.focus(), 300); return; }
+    go(()=>api("/api/tests/resolve",{id:x.id, action:how}).then(r=>{ if(r.file) t.id = `${r.file}::${x.name}`; return r; }), r=>r.message); });
+  content.querySelectorAll("a[data-box]").forEach(a=>a.onclick=()=>goToBox(a.dataset.box));
+}
+function testResultHtml(x){
+  const r = x.last;
+  if(!r) return `<div class="empty small">Not run yet. Press ▶ Run.</div>`;
+  const icon = {passed:"✓", failed:"✗", undefined:"?", error:"!", skipped:"–"};
+  const u = r.undecided;
+  return `<div><b class="${r.status==="passed"?"vk-tested":"vk-failed"}">${icon[r.status]||""} ${esc(r.status)}</b> <span class="small muted">${r.ms} ms${r.ran_at?` · ${esc(r.ran_at.replace("T"," ").slice(0,16))}`:""}${r.deterministic===false?" · gave different results when run twice":""}</span></div>
+    ${r.message?`<div class="small ${r.status==="passed"?"":"s-error"}" style="margin-top:4px">${esc(r.message)}</div>`:""}
+    ${x.stale.length?`<div class="small s-warn" style="margin-top:4px">⚠ May be stale: ${x.stale.map(b=>`<a data-box="${esc(b)}">${esc(b)}</a>`).join(", ")} changed in the design since it last ran.</div>`:""}
+    ${r.status==="undefined"?`<div class="small" style="margin-top:6px">Some steps have no definition yet. An agent can write them: <code>esp test steps</code>.</div>`:""}
+    ${u?`<div class="q" style="margin:10px 0"><b>Nobody decided this.</b> No rule or decision covers what happened:<div class="small" style="margin:4px 0">${esc(u.summary)}</div>
+      <div class="opts"><button class="primary" data-res="keep" title="Pin it down with Then steps and keep the test: it becomes stated by you">Keep: this is what I want</button><button data-res="question" title="An open question on the box, for a plan to settle">Ask on the box</button><button data-res="change">Change the design…</button></div></div>`:""}
+    ${r.in_check?`<div class="small muted" style="margin-top:6px">From the last compile. Press ▶ Run to see its steps and what ran.</div>`:""}
+    <h4 style="margin:12px 0 4px">Steps</h4><div class="small">${(r.steps||[]).map(st=>`<div><span class="${st.status==="passed"?"vk-tested":st.status==="skipped"?"muted":"vk-failed"}">${icon[st.status]||""}</span> <b>${esc(st.keyword)}</b> ${esc(st.text)}${st.builtin?` <span class="muted">(built in)</span>`:""}${st.raised?` <span class="s-warn">raised ${esc(st.raised)}</span>`:""}${st.message?`<div class="s-error" style="padding-left:16px">${esc(st.message)}</div>`:""}</div>`).join("")}</div>
+    <h4 style="margin:12px 0 4px">What ran</h4><div class="small">${trailsOf(r.path||[]).map(([tr,n])=>`<div>${esc(tr)}${n>1?` <span class="muted">×${n}</span>`:""}</div>`).join("") || "<span class='muted'>nothing in the design ran</span>"}</div>
+    <div class="small" style="margin-top:4px">Boxes: ${(r.touched||[]).map(b=>`<a data-box="${esc(b)}">${esc(b)}</a>`).join(", ")}</div>
+    ${r.rules?.length?`<h4 style="margin:12px 0 4px">Design rules that applied</h4><div class="small">${[...new Map(r.rules.map(x=>[x.rule+x.outcome, x])).values()].map(x=>`<div>${x.outcome==="held"?"✓":"✗"} ${esc(x.rule)}</div>`).join("")}</div>`:""}`;
+}
+function trailsOf(path){ const runs = []; for(const p of path||[]){ if(p.root) runs.push([]); else if(runs.length) runs[runs.length-1].push(p); }
+  const out = []; for(const run of runs){ const text = run.map(p=>p.label+(p.branch?` (${p.branch})`:"")).join(" → ") || "(no steps)";
+    if(out.length && out[out.length-1][0]===text) out[out.length-1][1]++; else out.push([text,1]); } return out; }
+function renderNewTest(t){
+  const bar = $("crumbbar"), content = $("content");
+  const flows = S.flows.map(f=>f.name), design = t.design || (T0 => T0?.kind==="design" ? T0.name : null)(tabs.find(x=>x.kind==="design")) || flows[0];
+  bar.innerHTML = `<div class="crumbs">tests › <b>new test</b></div>`;
+  const boxOptions = d => [`<option value="">(the whole flow)</option>`, ...(D(d)?.steps||[]).map(s=>`<option value="${esc(s.id)}" ${t.box===s.id?"selected":""}>${esc(s.label)}</option>`)].join("");
+  content.innerHTML = `<div class="vcard" style="max-width:860px">
+    <h4>What do you want to test?</h4>
+    <textarea id="ntdesc" rows="3" style="width:100%" placeholder="e.g. a declined card is retried once, then the customer is told; or: what if the gateway times out after charging?">${esc(t.desc||"")}</textarea>
+    <div class="row" style="margin-top:6px"><span class="small muted">about</span><select id="ntdesign">${allDesigns().map(d=>`<option value="${esc(d.name)}" ${d.name===design?"selected":""}>${esc(d.layer?`${d.box} (inner)`:d.name)}</option>`).join("")}</select>
+      <select id="ntbox">${boxOptions(design)}</select>
+      <button class="primary" id="ntdraft" title="A model writes Gherkin from your words; you review it">Draft it with the model</button><button id="nttemplate">Start from a template</button></div>
+    <h4 style="margin-top:14px">Scenario</h4>
+    <textarea class="src" id="nttext" spellcheck="false" style="min-height:200px;border:1px solid var(--line);border-radius:6px">${esc(t.text||"")}</textarea>
+    <div class="row" style="margin-top:8px"><label class="small"><input type="radio" name="ntlevel" value="scratch" checked> Run once (not committed)</label>
+      <label class="small"><input type="radio" name="ntlevel" value="kept"> Keep (committed, on demand)</label><span class="grow"></span><button class="primary" id="ntsave">Save test</button></div>
+    <div class="small muted" style="margin-top:8px">Then steps you can use without writing any code: ${(S.builtin_steps||[]).map(x=>`<code>${esc(x)}</code>`).join(" ")}</div></div>`;
+  $("ntdesign").onchange = e => { t.design = e.target.value; t.box = null; $("ntbox").innerHTML = boxOptions(t.design); };
+  const keep = () => { t.desc = $("ntdesc").value; t.text = $("nttext").value; t.design = $("ntdesign").value; t.box = $("ntbox").value; };
+  $("nttemplate").onclick = ()=>{ keep(); const d = D(t.design), st = d?.steps.find(s=>s.id===t.box) || d?.steps[0];
+    $("nttext").value = `${t.box?`@box:${t.box}
+`:""}Scenario: ${t.desc.trim().split("\n")[0].slice(0,70) || "name what it shows"}
+  Given …
+  When …
+  Then "${st?.label||"<box>"}" ran
+`; };
+  $("ntdraft").onclick = ()=>{ keep(); if(!t.desc.trim()) return toast("Say what you want to test first");
+    act(()=>api("/api/tests/draft",{description:t.desc, flow:topOf(t.design)?.name, box:t.box||null}).then(r=>{ t.text = r.text; $("nttext").value = r.text; return r; }), "Drafted: review it, then save"); };
+  $("ntsave").onclick = ()=>{ keep(); const text = $("nttext").value; const name = (text.match(/Scenario:\s*(.+)/)||[])[1]?.trim();
+    if(!name) return toast("Write a Scenario: line first");
+    const level = document.querySelector('input[name="ntlevel"]:checked').value;
+    act(()=>api("/api/tests/save",{text, level, name}).then(r=>{ closeTab(active); openTab({kind:"test", id:`${r.file}::${name}`}); return r; }), "Saved: press ▶ Run"); };
 }
 
 // ---- inspector ---------------------------------------------------------------------------
 const originChip = o => `<span class="o o-${esc(o)}" title="${esc(ORIGIN_TIP[o]||"")}">${esc(ORIGIN[o]||o)}</span>`;
 function ruleMark(res, node){
-  if(!res) return node ? `<span class="vk vk-not_run" title="no check written yet">?</span>` : "";
+  if(!res) return node ? `<span class="vk vk-not_run" title="no definition written yet">?</span>` : "";
   if(res.failed) return `<span class="vk vk-failed">✗</span>`;
   if(res.sensitivity==="insensitive") return `<span class="vk vk-not_run" title="never failed even on wrong data: it may not be able to fail">⚠</span>`;
   return `<span class="vk vk-tested">✓</span>`;
@@ -638,12 +895,12 @@ function renderInspector(){
   if(!selected){
     const c = d.check;
     box.innerHTML = `<h2>${d.layer?"Inner layer":"Flow"}</h2><div class="sec"><div><b>${esc(d.layer?d.box:d.name)}</b></div>
-        <div class="small muted">${d.layer?`How the agent filled in this box (${esc(d.summary)}). Checked like your own design.`:"Your design. Click a box to inspect it."}</div>
+        <div class="small muted">${d.layer?`How the agent filled in this box (${esc(d.summary)}). Compiled like your own design.`:"Your design. Click a box to inspect it."}</div>
         <div class="jump" style="margin-top:6px"><button id="jcode">◇→ code</button><button id="jev">✓ receipt</button><button id="jdiff">± diff</button></div>
-        ${c?`<div class="small" style="margin-top:6px">${c.passed?`<span class="vk vk-tested">✓</span>`:`<span class="vk vk-failed">✗</span>`} ${esc(c.summary||"")}</div>`:`<div class="small muted" style="margin-top:6px">Not checked yet.</div>`}</div>
+        ${c?`<div class="small" style="margin-top:6px">${c.passed?`<span class="vk vk-tested">✓</span>`:`<span class="vk vk-failed">✗</span>`} ${esc(c.summary||"")}</div>`:`<div class="small muted" style="margin-top:6px">Not compiled yet.</div>`}</div>
       ${decisions(d.flow_decisions, null)}
       <div class="sec"><h4>Rules for the whole ${d.layer?"box":"flow"}</h4><ul class="rules">${d.flow_rules.map(r=>{ const res = c?.nodes?.find(n=>n.id===name)?.rules?.find(x=>x.text.toLowerCase()===r.toLowerCase());
-          return `<li>${ruleMark(res, c)}<span class="t">${esc(r)}${res?`<br><span class="small muted">${esc(res.stats)}</span>`:""}</span><button class="x" data-goto-rule="${esc(r)}" title="Open its check">↗</button><button class="x" data-r="${esc(r)}" title="Remove rule">✕</button></li>`; }).join("") || `<li class="muted small">None yet.</li>`}</ul>
+          return `<li>${ruleMark(res, c)}<span class="t">${esc(r)}${res?`<br><span class="small muted">${esc(res.stats)}</span>`:""}</span><button class="x" data-goto-rule="${esc(r)}" title="Open its definition">↗</button><button class="x" data-r="${esc(r)}" title="Remove rule">✕</button></li>`; }).join("") || `<li class="muted small">None yet.</li>`}</ul>
         <div class="row"><input class="grow" id="frule" placeholder="e.g. every request gets one answer"><button id="fruleadd">Add</button></div></div>
       <div class="sec"><h4>Add a step</h4><div class="row"><input class="grow" id="nlabel" placeholder="Step name"></div>
         <div class="row" style="margin-top:5px"><span class="small muted">after</span><select id="nafter"><option value="">(nothing)</option>${d.steps.map(s=>`<option value="${esc(s.id)}">${esc(s.label)}</option>`).join("")}</select><label class="small"><input type="checkbox" id="ndec"> decision</label><button id="nadd">Add</button></div></div>
@@ -664,11 +921,13 @@ function renderInspector(){
       ${node?`<div style="margin-top:8px"><span class="verdict v-${esc(node.verdict.replace(" ","_"))}">${esc(node.verdict)}</span> <span class="small muted">${node.runs} runs${node.location.length?" · "+esc(node.location.join(", ")):""}</span>
         ${node.problems.length?`<ul class="plist small s-error">${node.problems.map(p=>`<li>${esc(p)}</li>`).join("")}</ul>`:""}
         ${node.warnings?.length?`<ul class="plist small s-warn">${node.warnings.map(p=>`<li>⚠ ${esc(p)}</li>`).join("")}</ul>`:""}
-        ${node.notes?.length?`<ul class="plist small muted">${node.notes.map(p=>`<li>${esc(p)}</li>`).join("")}</ul>`:""}</div>`:`<div class="small muted" style="margin-top:6px">Not checked yet.</div>`}</div>
+        ${node.notes?.length?`<ul class="plist small muted">${node.notes.map(p=>`<li>${esc(p)}</li>`).join("")}</ul>`:""}</div>`:`<div class="small muted" style="margin-top:6px">Not compiled yet.</div>`}</div>
     <div class="sec"><h4>Rules</h4><ul class="rules">${s.rules.map(r=>{ const res = node?.rules.find(x=>x.text.toLowerCase()===r.toLowerCase());
         const ex = res?.failed && res.examples[0] ? `<br><span class="small s-error">e.g. ${esc(res.examples[0])}</span> <a class="small" data-span="${res.example_spans[0]}">open that run</a>` : "";
-        return `<li>${ruleMark(res, node)}<span class="t">${esc(r)}${res?`<br><span class="small muted">${esc(res.stats)}</span>`:node?`<br><span class="small muted">no check written yet</span>`:""}${ex}</span><button class="x" data-goto-rule="${esc(r)}" title="Open its check">↗</button><button class="x" data-r="${esc(r)}" title="Remove rule">✕</button></li>`; }).join("") || `<li class="muted small">No rules: the check only confirms it runs in order (“unchecked”).</li>`}</ul>
+        return `<li>${ruleMark(res, node)}<span class="t">${esc(r)}${res?`<br><span class="small muted">${esc(res.stats)}</span>`:node?`<br><span class="small muted">no definition written yet</span>`:""}${ex}</span><button class="x" data-goto-rule="${esc(r)}" title="Open its definition">↗</button><button class="x" data-r="${esc(r)}" title="Remove rule">✕</button></li>`; }).join("") || `<li class="muted small">No rules: the compiler only confirms it runs in order (“no rule”).</li>`}</ul>
       <div class="row"><input class="grow" id="srule" placeholder="What must always be true here?"><button id="sruleadd">Add</button></div></div>
+    <div class="sec"><h4>Tests</h4>${testsFor(name, s.id).map(x=>`<div class="small">${testMark(x)} <a data-test="${esc(x.id)}">${esc(x.name)}</a> <span class="muted">${LEVELWORD[x.level]}</span>${x.stale.length?` <span class="s-warn">⚠ stale</span>`:""}</div>`).join("") || `<div class="small muted">None yet.</div>`}
+      <div class="row" style="margin-top:5px"><button id="newboxtest">＋ Test this box</button></div></div>
     ${decisions(s.decisions, s.id)}
     <div class="sec"><h4>Arrows</h4>
       <div class="small">${s.prev.length?`From: ${s.prev.map(p=>`<a data-sel="${esc(p)}">${esc(label(p))}</a> <button class="x" data-dis="${esc(p)}|${esc(s.id)}" title="Remove arrow">✕</button>`).join(" ")}`:"<span class='muted'>A starting step.</span>"}</div>
@@ -681,6 +940,8 @@ function renderInspector(){
       <div class="row" style="margin-top:8px;justify-content:flex-end"><button class="danger" id="sremove">Remove step</button></div></div>
     ${askBox("this box")}`;
   $("jcode").onclick = ()=>goToCode(name, s.id); $("jev").onclick = ()=>goToEvidence(name, s.id); if($("jinner")) $("jinner").onclick = ()=>openDesign(s.inner);
+  box.querySelectorAll("a[data-test]").forEach(a=>a.onclick=()=>openTab({kind:"test", id:a.dataset.test}));
+  $("newboxtest").onclick = ()=>openTab({kind:"newtest", name:"new", design:name, box:s.id});
   $("srename").onclick = ()=>edit({op:"rename_step", step:s.id, label:$("slabel").value}, "Renamed");
   $("sruleadd").onclick = ()=>{ const v=$("srule").value.trim(); if(v) edit({op:"add_rule", step:s.id, text:v}, "Rule added"); };
   box.querySelectorAll(".x[data-r]").forEach(x=>x.onclick=()=>edit({op:"remove_rule", step:s.id, text:x.dataset.r}, "Rule removed"));
@@ -699,9 +960,9 @@ function renderInspector(){
 }
 function inspectFile(t, box){
   const nodes = Object.entries(t.nodes||{}), rules = Object.entries(t.rules||{});
-  box.innerHTML = `<h2>File</h2><div class="sec"><div class="mono small">${esc(t.path)}</div><div class="small muted" style="margin-top:4px">Read-only. To change behavior, change the design; the agent changes the code and the checker verifies it.</div></div>
+  box.innerHTML = `<h2>File</h2><div class="sec"><div class="mono small">${esc(t.path)}</div><div class="small muted" style="margin-top:4px">Read-only. To change behavior, change the design; the agent changes the code and the compiler verifies it.</div></div>
     ${nodes.length?`<div class="sec"><h4>Boxes implemented here</h4>${nodes.map(([ln,id])=>`<div class="small"><a data-box="${esc(id)}">${esc(id)}</a> <a class="muted" data-line="${ln}">:${ln}</a></div>`).join("")}</div>`:""}
-    ${rules.length?`<div class="sec"><h4>Rules checked here</h4>${rules.map(([ln,id])=>`<div class="small"><a data-box="${esc(id)}">${esc(id)}</a> <a class="muted" data-line="${ln}">:${ln}</a></div>`).join("")}</div>`:""}`;
+    ${rules.length?`<div class="sec"><h4>Rules defined here</h4>${rules.map(([ln,id])=>`<div class="small"><a data-box="${esc(id)}">${esc(id)}</a> <a class="muted" data-line="${ln}">:${ln}</a></div>`).join("")}</div>`:""}`;
   box.querySelectorAll("a[data-box]").forEach(a=>a.onclick=()=>goToBox(a.dataset.box));
   box.querySelectorAll("a[data-line]").forEach(a=>a.onclick=()=>{ t.line=+a.dataset.line; document.querySelectorAll(".ln.hit").forEach(x=>x.classList.remove("hit")); const el=$("L"+t.line); if(el){ el.classList.add("hit"); el.scrollIntoView({block:"center"}); } });
 }
@@ -719,18 +980,24 @@ function problems(){
     const where = d.layer ? `${d.box} (inner)` : d.name;
     if(d.error){ out.push({sev:"error", design:d.name, where, msg:d.error}); continue; }
     const c = d.check; if(!c) continue;
-    if(c.error) out.push({sev:"error", design:d.name, where, msg:`the check could not run: ${c.error.split("\n").pop()}`});
+    if(c.error) out.push({sev:"error", design:d.name, where, msg:`the compiler could not run: ${c.error.split("\n").pop()}`});
     for(const n of c.nodes||[]){
       const step = n.id===d.name ? null : n.id.slice(d.name.length+1);
       if(step && step.includes(".")) continue; // belongs to an inner layer, listed there
       const at = step ? `${where} › ${d.steps.find(s=>s.id===step)?.label || step}` : where;
       for(const p of n.problems||[]) if(!p.startsWith("inside, ")) out.push({sev:"error", design:d.name, step, where:at, msg:p});
       for(const w of n.warnings||[]) if(!w.startsWith("inside, ")) out.push({sev:"warn", design:d.name, step, where:at, msg:w});
-      if(step && n.verdict==="unchecked" && !d.steps.find(s=>s.id===step)?.inner) out.push({sev:"info", design:d.name, step, where:at, msg:"ran, but no rule checks it"});
+      if(step && ["unchecked","no rule"].includes(n.verdict) && !d.steps.find(s=>s.id===step)?.inner) out.push({sev:"info", design:d.name, step, where:at, msg:"ran, but no rule says what it must do"});
     }
   }
   for(const q of S.questions||[]) out.push({sev:"q", design:q.design, step:q.step||null, where:q.where, msg:`question: ${q.topic}?`});
   for(const n of S.plan?.notes||[]) out.push({sev:"warn", where:"plan", msg:n});
+  for(const t of S.tests||[]){
+    if(t.level==="compiler") continue;  // compiler tests fail their box when compiling, listed above
+    if(t.last && t.last.status!=="passed") out.push({sev:"warn", where:`test: ${t.name}`, msg:`${t.last.status}: ${t.last.message}`, test:t.id});
+    if(t.last?.undecided) out.push({sev:"q", where:`test: ${t.name}`, msg:`nobody decided this: ${t.last.undecided.summary}`, test:t.id});
+    if(t.stale.length) out.push({sev:"info", where:`test: ${t.name}`, msg:`may be stale: ${t.stale.join(", ")} changed since it last ran`, test:t.id});
+  }
   return out;
 }
 function showPanel(tab){ ptab = tab; panelOpen = true; store.set("ptab", ptab); store.set("panelOpen", true); renderChrome(); renderPanel(); }
@@ -745,10 +1012,10 @@ function renderPanel(){
   if(ptab==="problems"){
     const order = {error:0, q:1, warn:2, info:3}; probs.sort((a,b)=>order[a.sev]-order[b.sev]);
     body.innerHTML = probs.length ? probs.map((p,i)=>`<div class="prob" data-i="${i}"><span class="sev s-${p.sev}">${{error:"✗",warn:"⚠",info:"○",q:"?"}[p.sev]}</span><span class="where">${esc(p.where)}</span><span class="msg">${esc(p.msg)}</span>
-      ${p.design?`<span class="acts"><a data-a="box">box</a><a data-a="code">code</a><a data-a="ev">evidence</a></span>`:""}</div>`).join("")
-      : `<div class="empty small">No problems. ${S.flows.some(f=>!f.check)?"Some flows have not been checked yet.":""}</div>`;
+      ${p.design?`<span class="acts"><a data-a="box">box</a><a data-a="code">code</a><a data-a="ev">evidence</a></span>`:p.test?`<span class="acts"><a>open test</a></span>`:""}</div>`).join("")
+      : `<div class="empty small">No problems. ${S.flows.some(f=>!f.check)?"Some flows have not been compiled yet.":""}</div>`;
     body.querySelectorAll(".prob").forEach(el=>{ const p = probs[+el.dataset.i];
-      el.onclick = e => { const a = e.target.dataset.a; if(!p.design) return;
+      el.onclick = e => { const a = e.target.dataset.a; if(p.test){ openTab({kind:"test", id:p.test}); return; } if(!p.design) return;
         if(a==="code") goToCode(p.design, p.step); else if(a==="ev") goToEvidence(p.design, p.step); else openDesign(p.design, p.step); }; });
   } else if(ptab==="questions"){ body.innerHTML = questionCards(); wireQuestions(body); }
   else if(ptab==="session") renderSession(body);
@@ -756,26 +1023,26 @@ function renderPanel(){
 }
 function renderSession(body){
   const b = S.build, pl = S.plan || {}, rv = b.review || {};
-  const label = {running:`Building, round ${b.round}`, checking:"Checking the code against the design", waiting_for_agent:"Waiting for your coding agent", ready:"Checks pass: review and approve", passed:`Recorded version ${b.version}`, failed:"Checks failed", error:"Build error", idle:"No build running"}[b.status] || b.status;
+  const label = {running:`Building, round ${b.round}`, checking:"Compiling the code against the design", waiting_for_agent:"Waiting for your coding agent", ready:"It compiles: review and approve", passed:`Recorded version ${b.version}`, failed:"It doesn't compile", error:"Build error", idle:"No build running"}[b.status] || b.status;
   const cmd = b.status==="waiting_for_agent" ? "Follow .espalier/build/brief.md" : pl.status==="waiting_for_agent" ? "Follow .espalier/plan/brief.md" : "";
   const warns = S.flows.flatMap(x=>(x.check?.warnings||[]).map(w=>`${x.name}: ${w}`));
   body.innerHTML = `<div class="session"><div class="info">
       <div><b>${esc(label)}</b> <span class="small muted">${esc(b.mode||"")}${b.started_at?` · ${esc(b.started_at.replace("T"," ").slice(0,16))}`:""}</span></div>
       ${b.message?`<div class="small" style="margin-top:4px">${esc(b.message)}</div>`:""}
-      ${pl.status && pl.status!=="idle"?`<div class="small" style="margin-top:6px"><b>Plan</b> (${esc(pl.mode||"")}): ${esc(pl.status)}${pl.message?` · ${esc(pl.message)}`:""}</div>${pl.status==="waiting_for_agent"?`<button id="plancheck" class="primary" style="margin-top:4px">Check the plan</button>`:""}`:""}
+      ${pl.status && pl.status!=="idle"?`<div class="small" style="margin-top:6px"><b>Plan</b> (${esc(pl.mode||"")}): ${esc(pl.status)}${pl.message?` · ${esc(pl.message)}`:""}</div>${pl.status==="waiting_for_agent"?`<button id="plancheck" class="primary" style="margin-top:4px">Compile the plan</button>`:""}`:""}
       ${cmd?`<div style="margin-top:8px" class="small">Tell your agent (in this folder; <code>esp setup</code> gives it the guard and the Espalier tools):<div class="row" style="margin-top:3px"><code class="grow">${esc(cmd)}</code><button id="copycmd">Copy</button></div></div>`:""}
-      ${["waiting_for_agent","failed"].includes(b.status)?`<div class="row" style="margin-top:8px"><button class="primary" id="finish">Check the agent's work</button></div>`:""}
+      ${["waiting_for_agent","failed"].includes(b.status)?`<div class="row" style="margin-top:8px"><button class="primary" id="finish">Compile the agent's work</button></div>`:""}
       ${b.status==="ready"?`<div class="small" style="margin-top:8px">${S.flows.map(x=>`<div>${x.check?.passed?"✓":"✗"} <a data-rc="${esc(x.name)}">${esc(x.name)}</a>: ${esc(x.check?.summary||"")}</div>`).join("")}</div>
         ${warns.length?`<details class="small" style="margin-top:4px"><summary class="s-warn">${warns.length} warning(s)</summary><ul class="plist">${warns.map(w=>`<li>${esc(w)}</li>`).join("")}</ul></details>`:""}
-        ${Object.keys(rv.checks_diff||{}).length?`<div class="small s-warn" style="margin-top:6px">The checks changed in this build: read them, a weakened check can make a bad build pass.${rv.code_and_checks_changed?" Both code and checks changed.":""}</div>
+        ${Object.keys(rv.checks_diff||{}).length?`<div class="small s-warn" style="margin-top:6px">The rule definitions or tests changed in this build: read them, a weakened one can make a bad build compile.${rv.code_and_checks_changed?" Both the code and the rule definitions changed.":""}</div>
           ${Object.entries(rv.checks_diff).map(([n,dd])=>`<details class="small"><summary><code>${esc(n)}</code></summary><pre class="log boxed">${esc(dd)}</pre></details>`).join("")}`:""}
-        <details class="small"><summary>${b.files.length} file(s) will be committed</summary><ul class="plist mono">${b.files.map(x=>`<li><a data-vf="${esc(x)}">${esc(x)}</a>${(rv.other_files||[]).includes(x)?` <span class="s-warn">(outside code/checks/design)</span>`:""}</li>`).join("")}</ul></details>
-        ${(rv.other_files||[]).length?`<label class="small"><input type="checkbox" id="aother"> also commit the ${rv.other_files.length} file(s) outside the code, checks and design</label>`:""}
+        <details class="small"><summary>${b.files.length} file(s) will be committed</summary><ul class="plist mono">${b.files.map(x=>`<li><a data-vf="${esc(x)}">${esc(x)}</a>${(rv.other_files||[]).includes(x)?` <span class="s-warn">(outside code, rules, tests and design)</span>`:""}</li>`).join("")}</ul></details>
+        ${(rv.other_files||[]).length?`<label class="small"><input type="checkbox" id="aother"> also commit the ${rv.other_files.length} file(s) outside the code, rules, tests and design</label>`:""}
         <div class="row" style="margin-top:6px"><input class="grow" id="anote" placeholder="Why you approve it"><button class="primary" id="approve">Approve</button><button id="reject">Not yet</button></div>`:""}
     </div><div><pre class="log" id="sesslog">${esc(S.log||"(no output yet)")}</pre></div></div>`;
   const log = $("sesslog"); if(log) log.parentElement.scrollTop = log.parentElement.scrollHeight;
   if($("copycmd")) $("copycmd").onclick = ()=>{ navigator.clipboard?.writeText(cmd).then(()=>toast("Copied")).catch(()=>toast(cmd)); };
-  if($("finish")) $("finish").onclick = ()=>act(()=>api("/api/build/check"), "Checking…");
+  if($("finish")) $("finish").onclick = ()=>act(()=>api("/api/build/check"), "Compiling…");
   if($("plancheck")) $("plancheck").onclick = ()=>act(()=>api("/api/plan/check"), r=>r.plan.message);
   if($("approve")) $("approve").onclick = ()=>act(()=>api("/api/approve",{note:$("anote").value, include_other: !!$("aother")?.checked}), r=>`Recorded version ${r.version}`);
   if($("reject")) $("reject").onclick = ()=>act(()=>api("/api/reject"), "Not approved; the changes stay in your working tree");
@@ -786,7 +1053,7 @@ function renderSession(body){
 // ---- build / plan ------------------------------------------------------------------------
 function startBuild(){
   const pend = allDesigns().some(x=>x.changes?.length);
-  if(!pend && !confirm("The design has no unbuilt changes. Rebuild anyway (e.g. to fix failing checks)?")) return;
+  if(!pend && !confirm("The design has no unbuilt changes. Rebuild anyway (e.g. to fix what doesn't compile)?")) return;
   showPanel("session"); act(()=>api("/api/build",{mode:$("agent").value}), "Build started");
 }
 function startPlan(){ showPanel("session"); act(()=>api("/api/plan",{mode:$("planmode").value, agent:$("agent").value}), r=>r.plan.status==="waiting_for_agent"?"Plan brief written: hand it to your agent":"Planning…"); }
@@ -804,13 +1071,18 @@ function paletteCandidates(){
   }
   for(const f of FILES.files) items.push({k:"file", t:f.split("/").pop(), d:f, run:()=>openFile(f)});
   const T0 = T(), cur = T0?.kind==="design" ? T0.name : null;
+  items.push({k:"command", t:"Welcome", d:"what Espalier is, recent projects", run:()=>openTab({kind:"welcome", name:"welcome"})},
+    {k:"command", t:"Open project…", run:()=>openDialog("open")}, {k:"command", t:"New project…", run:()=>openDialog("new")},
+    {k:"command", t:"Close project", d:S.name, run:closeProject});
   items.push({k:"command", t:"Build", d:`with ${$("agent").selectedOptions[0]?.text}`, run:startBuild},
     {k:"command", t:"Plan the lower layers", d:$("planmode").selectedOptions[0]?.text, run:startPlan},
-    {k:"command", t:"Check the agent's work", d:"after a hand-off", run:()=>act(()=>api("/api/build/check"), "Checking…")},
+    {k:"command", t:"Compile the agent's work", d:"after a hand-off", run:()=>act(()=>api("/api/build/check"), "Compiling…")},
     {k:"command", t:"Show problems", run:()=>showPanel("problems")}, {k:"command", t:"Show session", run:()=>showPanel("session")},
     {k:"command", t:"Toggle light / dark", run:toggleTheme}, {k:"command", t:"Toggle bottom panel", run:()=>{ panelOpen=!panelOpen; store.set("panelOpen",panelOpen); renderChrome(); }});
   if(cur) items.push({k:"command", t:"Diff: draft vs built", d:cur, run:()=>openTab({kind:"diff", name:cur})},
     {k:"command", t:"Open receipt", d:cur, run:()=>goToEvidence(cur, selected)}, {k:"command", t:"Undo last design edit", d:cur, run:()=>act(()=>api(`/api/flow/${cur}/undo`), r=>`Undid: ${r.undone}`)});
+  for(const t of S.tests||[]) items.push({k:"test", t:t.name, d:LEVELWORD[t.level], run:()=>openTab({kind:"test", id:t.id})});
+  items.push({k:"command", t:"Run all tests", d:"on demand: kept and run-once", run:runAllTests}, {k:"command", t:"New test", d:"describe what to test", run:()=>openTab({kind:"newtest", name:"new"})});
   for(const v of S.versions) items.push({k:"version", t:`v${v.number}`, d:v.note||v.summary[0]||"", run:()=>openTab({kind:"version", n:v.number})});
   return items;
 }
@@ -827,7 +1099,7 @@ function renderPalette(){
   $("palitems").querySelectorAll(".pi").forEach(el=>el.onclick=()=>runPal(+el.dataset.i));
   $("palitems").querySelector(".pi.on")?.scrollIntoView({block:"nearest"});
 }
-function openPalette(){ $("pal").classList.add("on"); $("palin").value=""; palIndex=0; renderPalette(); $("palin").focus(); }
+function openPalette(){ if(S?.welcome) return openDialog("open"); $("pal").classList.add("on"); $("palin").value=""; palIndex=0; renderPalette(); $("palin").focus(); }
 function closePalette(){ $("pal").classList.remove("on"); }
 function runPal(i){ const it = palItems[i]; closePalette(); it?.run(); }
 $("cmdbtn").onclick = openPalette;

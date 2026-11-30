@@ -1,0 +1,10 @@
+%% flow: browse
+%% rule: only lists folders inside your home folder
+%% rule: never lists files, only folders
+%% rule: never lists hidden folders
+%% rule: marks a folder as a project only when it has espalier.json, or the older semantic-os.json
+%% rule refuse: a refusal starts you back at your home folder and says why
+flowchart LR
+    resolve[Find the folder] --> inside{Inside your home folder?}
+    inside -->|yes| list[List the folders in it]
+    inside -->|no| refuse[Start from home, saying why]

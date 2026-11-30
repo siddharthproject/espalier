@@ -1,8 +1,8 @@
-"""The ``esp`` command: work on a project's design, build it, and manage versions.
+"""The ``esp`` command: design, have an agent build, compile the code against the design, keep versions.
 
     esp init [DIR] --flow checkout --code src     start a project
     esp studio                                    open the web studio
-    esp status                                    drafts, last checks, build, versions
+    esp status                                    drafts, last compiles, build, versions
     esp show [--flow F]                           the draft design and what changed
     esp ask "add a fraud check before approve"    change the draft in plain words
     esp add-step "Notify customer" --after approve
@@ -13,15 +13,18 @@
     esp brief | esp scaffold                      the contract for code | failing stubs for unwritten rules
     esp undo | esp discard                        step back one edit | drop the whole draft
     esp build [--agent claude|codex] [--handoff]  build the draft with Claude Code, Codex, or your own agent
-    esp build --check                             after a hand-off: check the agent's work
-    esp approve -m "why" | esp reject             record the checked build as a version (a commit), or not
+    esp compile [--flow F]                        compile the code against the design now (writes a receipt)
+    esp build --compile                           after a hand-off: compile the agent's work
+    esp approve -m "why" | esp reject             record the compiled build as a version (a commit), or not
     esp versions | esp rollback N
 
-Lower layers (how each box works; mostly filled in by the agent, always checked the same way):
+Lower layers (how each box works; mostly filled in by the agent, always compiled the same way):
 
     esp plan [--ask | --auto] [--handoff]        the agent fills in inner layers and decisions, no code
     esp setup [claude|codex]                      give your own agent the contract, the guard and the Espalier tools
-    esp plan --check                             after a hand-off: check the plan
+    esp test [NAME] | --list | new "what to test" run tests on demand, or write one from a description
+    esp test keep|promote|delete|resolve NAME    keep a run-once test, move one into the compiler, …
+    esp plan --compile                           after a hand-off: compile the plan
     esp explain                                  your design, and what is inside each box, by who decided it
     esp questions | esp answer 1 2 | esp answer 1 "ship what is in stock" | esp answer 1 --agent | --reject
     esp keep "retries"                           make the agent's decision yours
@@ -60,6 +63,15 @@ def _run(args: argparse.Namespace) -> int:
         print(f"Started an Espalier project in {project.root}")
         print(f"  design: {project.design_path(flow).relative_to(project.root)}   code: {project.config['code']}/")
         print("Next: `esp studio` to design in the browser, or `esp ask \"...\"` to describe the flow.")
+        return 0
+    if args.command == "studio":  # outside a project, the studio opens on its welcome screen
+        from espalier.studio import serve
+        try:
+            root = _find_root(Path(args.project))
+        except WorkspaceError:
+            serve(None, port=args.port, open_browser=not args.no_browser)
+            return 0
+        serve(Project(root), port=args.port, open_browser=not args.no_browser)
         return 0
     project = Project(_find_root(Path(args.project)))
     flow = _flow(project, getattr(args, "flow", None))
@@ -108,7 +120,7 @@ def _run(args: argparse.Namespace) -> int:
         return 0
     if args.command == "scaffold":
         written = project.scaffold()
-        print("\n".join(f"  + {w}" for w in written) if written else "Every design rule already has a check, and the harness exists.")
+        print("\n".join(f"  + {w}" for w in written) if written else "Every design rule already has a definition, and the harness exists.")
         if written:
             print(f"Stubs fail until written. Edit {project.config['rules']} and {project.config['harness']}.")
         return 0
@@ -120,7 +132,7 @@ def _run(args: argparse.Namespace) -> int:
         project.discard_draft(flow)
         print(f"Draft of '{flow}' reset to the built version.")
         return 0
-    if args.command == "check":
+    if args.command in ("compile", "check"):
         result = project.check(flow)
         print(result.get("summary") or result.get("error"))
         for problem in result.get("problems", []):
@@ -138,7 +150,7 @@ def _run(args: argparse.Namespace) -> int:
             if state.status == "waiting_for_agent":
                 brief = project.state / "build" / "brief.md"
                 print(f"Brief written to {brief}.\nGive it to your coding agent, e.g. in Claude Code:\n"
-                      f"  Follow {brief.relative_to(project.root)}\nThen run `esp build --check`.")
+                      f"  Follow {brief.relative_to(project.root)}\nThen run `esp build --compile`.")
                 return 0
         return _report_build(project, state)
     if args.command == "approve":
@@ -152,7 +164,7 @@ def _run(args: argparse.Namespace) -> int:
         return 0
     if args.command == "reject":
         project.reject()
-        print("Not approved. The agent's changes are still in your working tree; fix and `esp build --check` again.")
+        print("Not approved. The agent's changes are still in your working tree; fix and `esp build --compile` again.")
         return 0
     if args.command == "plan":
         if args.check:
@@ -163,7 +175,7 @@ def _run(args: argparse.Namespace) -> int:
             if state["status"] == "waiting_for_agent":
                 brief = project.state / "plan" / "brief.md"
                 print(f"Plan brief written ({mode} mode). Give it to your coding agent, e.g. in Claude Code:\n"
-                      f"  Follow {brief.relative_to(project.root)}\nThen run `esp plan --check`.")
+                      f"  Follow {brief.relative_to(project.root)}\nThen run `esp plan --compile`.")
                 return 0
         print(state.get("message", state["status"]))
         for note in state.get("notes", []):
@@ -172,16 +184,18 @@ def _run(args: argparse.Namespace) -> int:
             _print_explain(project)
             _print_questions(project)
         return 0 if state["status"] == "ready" else 1
+    if args.command == "test":
+        return _test_command(project, args)
     if args.command == "setup":
         from espalier.connect import codex_hint, connect
         for name in connect(project, args.agent):
             print(f"  wrote {name}")
         if args.agent == "claude":
             print("Claude Code in this folder now gets the guard (follows whether a plan or build is running), "
-                  "a Stop hook that runs the check, and the Espalier tools. Restart it to pick them up.")
+                  "a Stop hook that compiles before it may finish, and the Espalier tools. Restart it to pick them up.")
         else:
             print("Codex reads the contract from AGENTS.md. Add the Espalier tools with:\n  " + codex_hint(project))
-            print("Codex has no tool hooks, so the fences are the checks after it finishes (`esp build --check`).")
+            print("Codex has no tool hooks, so the fence is compiling after it finishes (`esp build --compile`).")
         return 0
     if args.command == "explain":
         _print_explain(project, args.flow)
@@ -211,7 +225,7 @@ def _run(args: argparse.Namespace) -> int:
         for v in reversed(project.versions()):
             tag = f" (rollback to v{v.rollback_of})" if v.rollback_of else ""
             via = f" via {v.approved_via}" if v.approved_via else ""
-            tries = f", after {v.attempts} failed check(s)" if v.attempts else ""
+            tries = f", after {v.attempts} failed compile(s)" if v.attempts else ""
             print(f"v{v.number}  {v.created_at}  {v.commit[:8]}{tag}  approved by {v.approved_by or '?'}{via}{tries}"
                   + (f": {v.note}" if v.note else ""))
             for line in v.summary[:6]:
@@ -250,7 +264,7 @@ _EDITS = {
 
 
 def _parser() -> argparse.ArgumentParser:
-    parser = argparse.ArgumentParser(prog="esp", description="Design, build and check software with Espalier.")
+    parser = argparse.ArgumentParser(prog="esp", description="Design software, have agents build it, and compile it against the design, with Espalier.")
     parser.add_argument("--project", default=".", help="project folder (default: here, or the nearest parent with espalier.json)")
     sub = parser.add_subparsers(dest="command")
 
@@ -267,7 +281,7 @@ def _parser() -> argparse.ArgumentParser:
     p = with_flow("studio", "open the web studio")
     p.add_argument("--port", type=int, default=8770)
     p.add_argument("--no-browser", action="store_true")
-    with_flow("status", "drafts, checks, build and versions at a glance")
+    with_flow("status", "drafts, compiles, build and versions at a glance")
     with_flow("show", "print the draft design and its unbuilt changes")
     p = with_flow("ask", "change the draft in plain words")
     p.add_argument("instruction", nargs="+")
@@ -307,28 +321,37 @@ def _parser() -> argparse.ArgumentParser:
     p = sub.add_parser("flow", help="add a flow (for a separate request or entry point)")
     p.add_argument("name")
     sub.add_parser("brief", help="print the build brief: the design and the contract code must follow")
-    sub.add_parser("scaffold", help="write failing stubs for design rules with no check, and a harness skeleton")
+    sub.add_parser("scaffold", help="write failing stubs for design rules with no definition, and a harness skeleton")
     with_flow("undo", "undo the last design edit")
     with_flow("discard", "drop the draft and go back to the built design")
-    with_flow("check", "check the code against the draft design now")
+    with_flow("compile", "compile the code against the draft design now (writes a receipt)")
+    with_flow("check", argparse.SUPPRESS)  # the name before it was called compiling
     p = sub.add_parser("build", help="build the draft (Claude Code by default)")
     p.add_argument("--handoff", action="store_true", help="write a brief for your own coding agent instead")
     p.add_argument("--agent", choices=["claude", "codex", "handoff"], help="which agent builds (default: \"agent\" in espalier.json)")
-    p.add_argument("--check", action="store_true", help="after a hand-off: check and record a version")
+    p.add_argument("--compile", "--check", dest="check", action="store_true", help="after a hand-off: compile, then wait for approval")
     p.add_argument("--force", action="store_true", help="build even if the design did not change")
-    p = sub.add_parser("approve", help="record the checked build as a version (a git commit)")
+    p = sub.add_parser("approve", help="record the compiled build as a version (a git commit)")
     p.add_argument("-m", "--message", help="why you approve it (kept in the commit and the version)")
     p.add_argument("--unattended", action="store_true", help="approve without a person at a terminal (recorded as such)")
-    p.add_argument("--include-other", action="store_true", help="also commit changed files outside the code, checks and design")
+    p.add_argument("--include-other", action="store_true", help="also commit changed files outside the code, rules, tests and design")
     p = sub.add_parser("plan", help="the agent fills in how each box works (inner layers, decisions), without code")
     p.add_argument("--ask", action="store_true", help="ask me about every decision")
     p.add_argument("--auto", action="store_true", help="decide everything, mark guesses about behavior as assumed")
     p.add_argument("--handoff", action="store_true", help="write a brief for your own agent instead of running Claude Code")
     p.add_argument("--agent", choices=["claude", "codex", "handoff"], help="which agent plans (default: \"agent\" in espalier.json)")
-    p.add_argument("--check", action="store_true", help="after a hand-off: check the plan")
+    p.add_argument("--compile", "--check", dest="check", action="store_true", help="after a hand-off: compile the plan")
     with_flow("explain", "show your design and what is inside each box, by who decided it")
     p = sub.add_parser("setup", help="give an agent you run yourself the contract, the guard and the Espalier tools")
     p.add_argument("agent", nargs="?", default="claude", choices=["claude", "codex"])
+    p = sub.add_parser("test", help="tests: run on demand, write from a description, keep, move into the compiler")
+    p.add_argument("words", nargs="*", help="[new|add|keep|promote|delete|resolve|steps] and a test name, a description or a file")
+    p.add_argument("--list", action="store_true", help="list tests, where they live and how they last ran")
+    p.add_argument("--compiler", action="store_true", help="run the tests that are part of the compiler")
+    p.add_argument("--keep", action="store_true", help="with new/add: keep it (committed) instead of running it once")
+    p.add_argument("--box", help="with new: the box it is about")
+    p.add_argument("--flow", help="with new: the flow it is about")
+    p.add_argument("--agent", choices=["claude", "codex", "handoff"], help="with steps: who writes the step definitions")
     sub.add_parser("questions", help="list open questions from planning")
     p = sub.add_parser("answer", help="answer a question: an option number, your own words, --agent or --reject")
     p.add_argument("ref", help="question number from `esp questions`, or words from its topic")
@@ -340,19 +363,19 @@ def _parser() -> argparse.ArgumentParser:
     p = with_flow("decide", 'state a lower-level decision: esp decide "storage = Postgres" --step charge_card')
     p.add_argument("decision", nargs="+")
     p.add_argument("--step", help="the box it is about (default: the whole flow); --flow can name an inner layer")
-    sub.add_parser("reject", help="don't record the checked build")
+    sub.add_parser("reject", help="don't record the compiled build")
     sub.add_parser("versions", help="list built versions")
     p = sub.add_parser("rollback", help="go back to a built version (as a new version)")
     p.add_argument("version", type=int)
     p.add_argument("--yes", action="store_true", help="go ahead even if it undoes commits made outside Espalier")
-    p.add_argument("--force", action="store_true", help="roll back even if that version's checks now fail")
+    p.add_argument("--force", action="store_true", help="roll back even if that version no longer compiles")
     return parser
 
 
 def _report_build(project: Project, state) -> int:
     if state.status == "ready":
         check = {f: project.last_check(f) for f in project.flows()}
-        print("Checks pass:")
+        print("It compiles:")
         for flow, result in check.items():
             print(f"  {flow}: {result['summary'] if result else '?'}")
             for warning in (result or {}).get("warnings", [])[:5]:
@@ -361,14 +384,14 @@ def _report_build(project: Project, state) -> int:
         print(f"\n{len(state.files)} file(s) would be committed:")
         for f in state.files[:30]:
             tags = [t for t, hit in (("changed before the build started", f in review.get("preexisting", [])),
-                                     ("outside code/checks/design: needs --include-other", f in review.get("other_files", [])))
+                                     ("outside code, rules, tests and design: needs --include-other", f in review.get("other_files", [])))
                     if hit]
             print(f"  {f}" + (f"   ({'; '.join(tags)})" if tags else ""))
         diffs = review.get("checks_diff", {})
         if diffs:
-            print("\nThe checks themselves changed in this build. Read these: a weakened check can make a bad build pass.")
+            print("\nThe rule definitions or tests changed in this build. Read these: a weakened one can make a bad build compile.")
             if review.get("code_and_checks_changed"):
-                print("  ⚠ Both the code and the checks for it changed: make sure the checks still say what the design says.")
+                print("  ⚠ Both the code and the rule definitions changed: make sure they still say what the design says.")
             for name, diff in diffs.items():
                 print(f"\n--- {name}\n{diff.rstrip()}")
         print("\nReview the receipt, then `esp approve -m \"why\"` to record a version (or `esp reject`).")
@@ -482,9 +505,9 @@ def _print_status(project: Project) -> None:
     print(f"Project {project.root.name}  ({project.root})")
     for flow in project.flows():
         check = project.last_check(flow)
-        verdict = check["summary"] if check else "not checked yet"
+        verdict = check["summary"] if check else "not compiled yet"
         changes = project.changes(flow)
-        print(f"\nFlow {flow}: {len(changes)} unbuilt change(s); last check: {verdict}")
+        print(f"\nFlow {flow}: {len(changes)} unbuilt change(s); last compile: {verdict}")
         for c in changes[:10]:
             print(f"  · {c}")
         layers = project.layers(flow)
@@ -501,3 +524,82 @@ def _print_status(project: Project) -> None:
 
 if __name__ == "__main__":
     raise SystemExit(main())
+
+
+_TEST_ACTIONS = ("new", "add", "keep", "promote", "delete", "resolve", "steps")
+_MARK = {"passed": "✓", "failed": "✗", "undefined": "?", "error": "!", None: "·"}
+
+
+def _pick_test(project: Project, words: list[str]) -> dict:
+    query = " ".join(words).strip().lower()
+    tests = project.tests()
+    exact = [t for t in tests if t["id"].lower() == query or t["name"].lower() == query]
+    hits = exact or [t for t in tests if query and query in t["name"].lower()]
+    if len(hits) != 1:
+        names = ", ".join(f"“{t['name']}”" for t in (hits or tests)[:8])
+        raise WorkspaceError(f"{'no test matches' if not hits else 'several tests match'} {query!r}: {names}")
+    return hits[0]
+
+
+def _print_test_result(r: dict) -> None:
+    print(f"  {_MARK.get(r['status'], '?')} {r['name']}  ({r['status']}, {r['ms']} ms)")
+    if r["message"]:
+        print(f"      {r['message']}")
+    from espalier.scenarios import trails
+    for trail, count in trails(r["path"])[:4]:
+        print(f"      path: {trail}" + (f"  (×{count})" if count > 1 else ""))
+    if r.get("undecided"):
+        print(f"      ⚠ nobody decided this: {r['undecided']['summary']}")
+        print("        keep it (`esp test resolve NAME keep`) or ask about it (`esp test resolve NAME question`)")
+
+
+def _test_command(project: Project, args) -> int:
+    words = list(args.words)
+    action = words.pop(0) if words and words[0] in _TEST_ACTIONS else None
+    level = "kept" if args.keep else "scratch"
+    if args.list:
+        for t in project.tests():
+            last = t.get("last") or {}
+            stale = f"  ⚠ may be stale: {', '.join(t['stale'])} changed" if t["stale"] else ""
+            print(f"{_MARK.get(last.get('status'))} [{t['level']:<8}] {t['name']}  ({t['file']}){stale}")
+        return 0
+    if action == "new":
+        text = project.test_draft(" ".join(words), flow=args.flow, box=args.box)
+        file = project.test_save(text, level=level)
+        print(text.rstrip() + f"\n\nSaved to {file} ({'kept' if args.keep else 'run once'}). Run it: esp test")
+        return 0
+    if action == "add":
+        path = Path(words[0])
+        file = project.test_save(path.read_text(), level=level, name=path.stem)
+        print(f"Saved to {file}.")
+        return 0
+    if action == "steps":
+        result = project.test_steps(args.agent)
+        print(result["message"])
+        return 0
+    if action in ("keep", "promote", "delete", "resolve"):
+        how = words.pop() if action == "resolve" and words and words[-1] in ("keep", "question") else None
+        test = _pick_test(project, words)
+        if action == "keep":
+            print(f"Kept: {project.test_keep(test['id'])['file']}")
+        elif action == "promote":
+            result = project.test_promote(test["id"])
+            print(result["message"])
+            return 0 if result["moved"] else 1
+        elif action == "delete":
+            project.test_delete(test["id"])
+            print(f"Deleted “{test['name']}”.")
+        else:
+            if not how:
+                raise WorkspaceError("say how: `esp test resolve NAME keep` or `esp test resolve NAME question`")
+            print(project.test_resolve(test["id"], how)["message"])
+        return 0
+    ids = [_pick_test(project, words)["id"]] if words else None
+    results = project.test_run(ids, level="compiler" if args.compiler else None)
+    if not results:
+        print("No tests to run. Write one: esp test new \"what to test\"")
+        return 0
+    print(f"{sum(r['status'] == 'passed' for r in results)} of {len(results)} passed")
+    for r in results:
+        _print_test_result(r)
+    return 0 if all(r["status"] == "passed" for r in results) else 1

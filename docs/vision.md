@@ -29,15 +29,15 @@ identical machine code. They care that the behavior is the same. They still unde
 and control what they build, at a higher level.
 
 AI-assisted building is the next step up, but it skipped the part that made earlier
-steps work: **a trustworthy layer that defines behavior and checks it**. Compilers are
+steps work: **a trustworthy layer that defines behavior and compiles against it**. Compilers are
 trusted because language semantics are precise and compilers are well tested. LLM output
-has neither guarantee. So in Espalier, the **checker takes the role that compiler
-correctness played**. The implementation may differ every time it's generated. The
-behavior, checked against the model, must not.
+has neither guarantee. So Espalier **is a compiler: a behavior compiler**. The design is the source, and compiling
+deterministically verifies that the code implements the behavior it states. The implementation may differ every time it's generated. The
+behavior, compiled against the model, must not.
 
 Espalier is the intermediate layer between hand-written code and vibe coding:
-- You build from a high-level design that is **formal enough to check**.
-- The design stays **authoritative**: every change is checked against it.
+- You build from a high-level design that is **formal enough to compile against**.
+- The design stays **authoritative**: every change is compiled against it.
 - What was built is always **explainable at the level you work at**, not only in files.
 
 ## Who it's for
@@ -64,8 +64,8 @@ Once a system is formalized, much maintenance can be automated: security updates
 dependency patches, bug fixes. The point is to keep each one understandable and
 approved:
 - Each fix is described at the model level: which behavior was wrong, what changed,
-  which checks now pass.
-- The receipt records what was checked, what was assumed, and who approved it.
+  and that it compiles again.
+- The receipt (the compiler's output) records what was verified, what was assumed, and who approved it.
 - The person responsible can follow the change without reading the code.
 
 ## The enterprise case

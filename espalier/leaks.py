@@ -38,7 +38,7 @@ def secret_reason(path: Path, name: str) -> str:
 
 def _not_a_literal(value: str) -> bool:
     """`TOKEN = secrets.token_urlsafe(16)`, `"__TOKEN__"`, `${API_KEY}`: code or a placeholder, not a secret."""
-    if value.rstrip(",);`").lower() in ("true", "false", "none", "null"):  # token=False, password: null
+    if re.split(r"[)\]\[,;`]", value)[0].lower() in ("true", "false", "none", "null"):  # token=False), password: null
         return True
     value = value.strip("'\"")
     return ("(" in value or re.fullmatch(r"__\w+__", value) is not None or value[:1] in "${<"

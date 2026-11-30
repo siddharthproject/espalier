@@ -19,18 +19,43 @@ from pathlib import Path
 from typing import Any
 from urllib.parse import parse_qs, unquote, urlparse
 
+from espalier.agents.browse import browse
 from espalier.agents.files import view_file
+from espalier.design import slug
+from espalier.example import create_example
+from espalier.recent import forget, is_project, recent_projects, remember
 from espalier.design import DesignError
 from espalier.workspace import Project, WorkspaceError
 
 TOKEN = secrets.token_urlsafe(16)
 
 
-def serve(project: Project, port: int = 8770, open_browser: bool = True) -> None:
-    handler = type("Handler", (_Handler,), {"project": project})
+class App:
+    """What the studio has open: one project, or none (the welcome screen)."""
+
+    def __init__(self, project: Project | None) -> None:
+        self.project = project
+        if project is not None:
+            remember(project.root)
+
+    def open(self, folder: Path) -> Project:
+        root = next((f for f in [folder, *folder.parents] if is_project(f)), None)
+        if root is None:
+            raise WorkspaceError(f"{folder} is not an Espalier project. Create one there with New project.")
+        self.project = Project(root)
+        remember(root)
+        return self.project
+
+
+def make_handler(project: Project | None, home: str | None = None) -> type[BaseHTTPRequestHandler]:
+    return type("Handler", (_Handler,), {"app": App(project), "home": home or str(Path.home())})
+
+
+def serve(project: Project | None, port: int = 8770, open_browser: bool = True) -> None:
+    handler = make_handler(project)
     server = ThreadingHTTPServer(("127.0.0.1", port), handler)
     url = f"http://127.0.0.1:{port}/"
-    print(f"Espalier studio for {project.root.name}: {url}  (Ctrl+C to stop)")
+    print(f"Espalier studio{f' for {project.root.name}' if project else ''}: {url}  (Ctrl+C to stop)")
     if open_browser:
         threading.Timer(0.5, lambda: webbrowser.open(url)).start()
     try:
@@ -40,7 +65,14 @@ def serve(project: Project, port: int = 8770, open_browser: bool = True) -> None
 
 
 class _Handler(BaseHTTPRequestHandler):
-    project: Project
+    app: App
+    home: str
+
+    @property
+    def project(self) -> Project:
+        if self.app.project is None:
+            raise WorkspaceError("no project is open")
+        return self.app.project
 
     def log_message(self, format: str, *args: Any) -> None:  # noqa: A002 — quiet
         return
@@ -50,7 +82,18 @@ class _Handler(BaseHTTPRequestHandler):
         if path == "/":
             self._send(HTTPStatus.OK, _page().replace("__TOKEN__", TOKEN), "text/html; charset=utf-8")
         elif path == "/api/state":
-            self._json(self.project.snapshot())
+            if self.app.project is None:
+                self._json({"welcome": True, "recent": recent_projects(), "home": self.home})
+            else:
+                self._json({**self.project.snapshot(), "recent": recent_projects(), "home": self.home})
+        elif path == "/api/browse":
+            if self.headers.get("X-Esp-Token") != TOKEN:
+                self._send(HTTPStatus.FORBIDDEN, "missing token", "text/plain")
+            else:
+                asked = (parse_qs(urlparse(self.path).query).get("path") or [""])[0]
+                self._json(asdict(browse(asked, self.home)))
+        elif self.app.project is None and path.startswith(("/api/", "/receipt/", "/version/")):
+            self._json({"error": "no project is open"}, HTTPStatus.CONFLICT)
         elif path in ("/api/files", "/api/file"):
             if self.headers.get("X-Esp-Token") != TOKEN:  # file contents need the page's token, like writes
                 self._send(HTTPStatus.FORBIDDEN, "missing token", "text/plain")
@@ -75,7 +118,7 @@ class _Handler(BaseHTTPRequestHandler):
             if file.exists():
                 self._send(HTTPStatus.OK, file.read_text(), "text/html; charset=utf-8")
             else:
-                self._send(HTTPStatus.NOT_FOUND, "No receipt yet: run a check or a build.", "text/plain")
+                self._send(HTTPStatus.NOT_FOUND, "No receipt yet: compile or build first.", "text/plain")
         else:
             self._send(HTTPStatus.NOT_FOUND, "not found", "text/plain")
 
@@ -86,8 +129,11 @@ class _Handler(BaseHTTPRequestHandler):
         length = int(self.headers.get("Content-Length") or 0)
         body = json.loads(self.rfile.read(length) or b"{}")
         parts = urlparse(self.path).path.strip("/").split("/")
-        p = self.project
         try:
+            if parts[:1] == ["api"] and parts[1:2] and parts[1] in ("open", "new", "example", "close", "forget"):
+                self._json(self._project_action(parts[1], body))
+                return
+            p = self.project
             match parts:
                 case ["api", "flows"]:
                     result: Any = {"flow": p.new_flow(body["name"])}
@@ -127,6 +173,27 @@ class _Handler(BaseHTTPRequestHandler):
                     result = p.keep(str(body["ref"]))
                 case ["api", "decide"]:
                     result = p.decide(str(body["flow"]), str(body["topic"]), str(body["choice"]), step=body.get("step") or None)
+                case ["api", "tests", "run"]:
+                    result = {"results": p.test_run(body.get("ids") or None, level=body.get("level") or None)}
+                case ["api", "tests", "save"]:
+                    if body.get("id"):
+                        result = {"id": p.test_update(str(body["id"]), str(body["text"]))}
+                    else:
+                        file = p.test_save(str(body["text"]), level=str(body.get("level") or "scratch"), name=str(body.get("name") or ""))
+                        result = {"file": file}
+                case ["api", "tests", "draft"]:
+                    result = {"text": p.test_draft(str(body["description"]), flow=body.get("flow") or None, box=body.get("box") or None)}
+                case ["api", "tests", "promote"]:
+                    result = p.test_promote(str(body["id"]))
+                case ["api", "tests", "keep"]:
+                    result = p.test_keep(str(body["id"]))
+                case ["api", "tests", "delete"]:
+                    p.test_delete(str(body["id"]))
+                    result = {}
+                case ["api", "tests", "resolve"]:
+                    result = p.test_resolve(str(body["id"]), str(body["action"]))
+                case ["api", "tests", "steps"]:
+                    result = p.test_steps(body.get("agent") or None)
                 case ["api", "rollback"]:
                     result = {"version": p.rollback(int(body["version"]), force=bool(body.get("force"))).number}
                 case _:
@@ -140,6 +207,36 @@ class _Handler(BaseHTTPRequestHandler):
             self._json({"error": f"{type(exc).__name__}: {exc}"}, HTTPStatus.INTERNAL_SERVER_ERROR)
             return
         self._json(result)
+
+    def _project_action(self, action: str, body: dict[str, Any]) -> dict[str, Any]:
+        """Open, create or close a project (the welcome screen and File-style commands)."""
+        if action == "close":
+            self.app.project = None
+            return {"closed": True}
+        if action == "forget":
+            forget(str(body.get("path") or ""))
+            return {}
+        listing = browse(str(body.get("path") or ""), self.home)
+        if listing.message:  # outside home, or not a folder: the browser started from home instead
+            raise WorkspaceError(listing.message)
+        folder = Path(listing.path)
+        if action == "open":
+            project = self.app.open(folder)
+        elif action == "example":
+            project = create_example(folder)
+            self.app.project = project
+            remember(project.root)
+        else:
+            name = slug(str(body.get("name") or "")).replace("_", "-")
+            target = folder / name if name else folder
+            if is_project(target):
+                raise WorkspaceError(f"{target} is already an Espalier project: open it instead")
+            if target.exists() and any(target.iterdir()) and not body.get("existing"):
+                raise WorkspaceError(f"{target} already has files. Tick 'use an existing folder' to start a project in it.")
+            project = Project.init(target, flow=str(body.get("flow") or "main"))
+            self.app.project = project
+            remember(project.root)
+        return {"root": str(project.root), "name": project.root.name}
 
     def _json(self, data: Any, status: HTTPStatus = HTTPStatus.OK) -> None:
         self._send(status, json.dumps(data, default=str), "application/json")

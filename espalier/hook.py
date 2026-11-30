@@ -40,7 +40,7 @@ def main(argv: list[str] | None = None) -> int:
     if summary_file.exists():
         problems = "\n".join(f"- {p}" for p in json.loads(summary_file.read_text())["problems"])
     else:
-        problems = "The checker did not produce a receipt (it may have crashed); run it by hand to see why."
+        problems = "The compiler did not produce a receipt (it may have crashed); run it by hand to see why."
     if attempts > MAX_ATTEMPTS:
         print(f"Espalier: receipt still failing after {MAX_ATTEMPTS} attempts; see {out_dir / 'receipt.md'}", file=sys.stderr)
         return 0

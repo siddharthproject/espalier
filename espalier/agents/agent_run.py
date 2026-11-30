@@ -2,8 +2,8 @@
 
 Espalier sits between you and the agent: whichever agent runs (Claude Code, Codex, or
 your own by hand-off), it gets the same contract, the fences its harness supports, and the
-same checks after it finishes. The prompt is never the enforcement; the fences and the
-checker are.
+same compiler after it finishes. The prompt is never the enforcement; the fences and the
+compiler are.
 """
 from __future__ import annotations
 
@@ -32,17 +32,17 @@ CONTRACT = """{begin}
 ## Espalier: how to work in this project
 
 This project is built from designs in `{designs}/` (Mermaid flows with rules). The designs are the
-source of truth; a checker verifies the code against them and nothing is recorded without the
+source of truth; the Espalier compiler verifies the code against them and nothing is recorded without the
 user's approval.
 
 - **Your brief**: `.espalier/build/brief.md` when building, `.espalier/plan/brief.md` when
-  planning. Follow it; it says which `@node(...)` goes on which function and which rules need checks.
+  planning. Follow it; it says which `@node(...)` goes on which function and which rules need definitions.
 - **Never edit the user's own designs** (`{designs}/*.mmd`). While planning, write only inner layers
   (`{designs}/<flow>/<box>.mmd`) and decisions; no code. If a design looks wrong, say so instead.
 - **Record lower-level choices as decisions**, never as *stated*: only the user states things. Use the
   `esp_record_decision` tool, or write `%% decision <step>: <topic> = <choice> (filled|assumed|open)`.
-- **Check before you finish**: call the `esp_check` tool (or run `esp check`) and fix every problem.
-- Tools from the `espalier` MCP server: `esp_brief`, `esp_check`, `esp_explain`, `esp_questions`,
+- **Compile before you finish**: call the `esp_compile` tool (or run `esp compile`) and fix every problem.
+- Tools from the `espalier` MCP server: `esp_brief`, `esp_compile`, `esp_explain`, `esp_questions`,
   `esp_record_decision`.
 {end}
 """
@@ -135,11 +135,11 @@ def pick_agent(agent: str) -> str:
 
 @node("agent_run.fence_claude")
 def fence_claude(root: str, stage: str, designs: str, python: str) -> Fences:
-    """Claude Code: a PreToolUse guard for this stage, a Stop hook that runs the check, the Espalier tools."""
+    """Claude Code: a PreToolUse guard for this stage, a Stop hook that compiles before it may finish, the Espalier tools."""
     esp = f"{shlex.quote(python)} -m espalier"
     where = f"--root {shlex.quote(root)}"
     guard = f"{esp} guard --stage {stage} {where} --designs {shlex.quote(designs)}"
-    stop = f"{esp} stop-check --stage {stage} {where}"
+    stop = f"{esp} stop-compile --stage {stage} {where}"
     settings = {"hooks": {
         "PreToolUse": [{"matcher": GUARDED_TOOLS, "hooks": [{"type": "command", "command": guard}]}],
         "Stop": [{"hooks": [{"type": "command", "command": stop}]}],
@@ -159,7 +159,7 @@ def fence_codex(root: str, stage: str, python: str) -> Fences:
     args = ["--sandbox", "workspace-write", "-C", root,
             "-c", f"mcp_servers.espalier.command={json.dumps(python)}",
             "-c", f"mcp_servers.espalier.args={json.dumps(['-m', 'espalier', 'mcp', '--root', root])}"]
-    notes = ["Codex has no tool hooks: the stage's limits are checked after it finishes"]
+    notes = ["Codex has no tool hooks: the stage's limits are enforced by compiling after it finishes"]
     return Fences(agent="codex", stage=stage, args=args, mcp=mcp, notes=notes)
 
 
@@ -167,7 +167,7 @@ def fence_codex(root: str, stage: str, python: str) -> Fences:
 def hand_off(run: AgentRun, stage: str) -> AgentRun:
     brief = ".espalier/build/brief.md" if stage == "build" else ".espalier/plan/brief.md"
     run.message = (f"Ask your coding agent to follow {brief} (the contract is in CLAUDE.md and AGENTS.md; "
-                   "`esp setup` gives it the guard and the Espalier tools), then check.")
+                   "`esp setup` gives it the guard and the Espalier tools), then compile.")
     return run
 
 

@@ -3,6 +3,80 @@
 Every time working through the design was harder than it should be. Raw material for
 UX and design decisions. Newest first.
 
+## 2026-11-30 (late): it's a compiler, not a checker
+
+Espalier is positioned as a **behavior compiler**. The design is the source, and compiling
+deterministically verifies that the code implements the behaviors it states. Everything users see
+says so:
+
+- the commands are `esp compile`, `esp build --compile` and `esp plan --compile`
+- receipts read "COMPILES · 5 of 6 steps verified by rules" or "DOESN'T COMPILE · …"
+- the verdicts are *verified* and *no rule*
+- a rule's code is its *definition*
+- the agent's tool is `esp_compile`, and the Stop hook is `stop-compile`
+
+Old commands (`esp check`, `--check`, `stop-check`) still work, unlisted.
+
+"Proven" was considered for the verdict and rejected. The compiler runs generated cases, so a
+pass is strong evidence, not a proof, and the receipt says so.
+
+## 2026-11-30 (night): a cold start like an IDE
+
+`esp studio` outside a project now opens a welcome screen instead of an error. It has:
+
+- **Start:** New project, Open project, Try the example
+- **Recent** projects
+- **How it works**, in three steps
+- **Walkthroughs** that open the right panel once a project is open
+- **Keyboard** shortcuts
+
+The same page is a Welcome tab inside a project, and the 🌿 menu opens, creates and closes projects.
+
+1. **The folder picker is the security-relevant part, so it was designed and checked first**
+   (`browse`). It lists folder names only, never files or hidden folders, and never anything
+   outside your home folder, including links that lead outside. A folder counts as a project only
+   with `espalier.json` (or the old name). Removing those checks on purpose broke exactly those
+   rules.
+2. **My test suite wrote into the user's real recent-projects list.** Fixed with an autouse
+   fixture that gives every test a private `ESPALIER_HOME`.
+3. **Two UI bugs from hiding panels.** A grid with hidden items put the welcome page in a
+   0px column. And double-click in the folder list never worked, because the first click redrew
+   the list. One click now enters a folder, and projects have an Open button.
+
+## 2026-11-30 (evening): testing, apart from development
+
+What a test is here: evidence that behavior is built the way the design says. Tests are kept at
+two levels:
+
+- **In the compiler** (`design/<flow>.feature`). These are small, self-contained, one flow,
+  against the fake test world, and run on every check. They can't drift: change the design and
+  they fail until they're updated with it.
+- **On demand**, in a separate Tests panel. Tests are either **kept** (`scenarios/`, committed)
+  or **run once** (`.espalier/scratch/`, not committed). Integration, latency, what-ifs and
+  cross-flow checks live here.
+
+A test can move into the compiler only through the `promote` flow. It refuses anything that needs
+real services, spans flows, isn't reliably passing, or is slower than 2 seconds, and it names
+every reason at once. Removing two of its checks on purpose broke exactly those two rules.
+
+1. **Scenarios are Gherkin, checked on recorded runs.** Built-in Then steps (`"Allowed?" takes
+   "no"`, `"Deny with the reason" ran`, `answers within 5 ms for 95% of runs`) need no code,
+   because every run is recorded. Agents only write the Given/When glue in `checks/steps.py`.
+2. **Exploring found a real gap in Espalier itself.** The scenario "a plan writes without saying
+   which file" showed the guard *allows* it. No rule or decision covers that case, so the studio
+   flags it "Nobody decided this", with a choice to keep the behavior as stated, ask about it on
+   the box, or change the design. The same exploration through a symlink pointing outside the
+   project was covered: the guard resolves the link and the "outside the project" rule applied.
+3. **The design's rules also judge scenario runs.** A scenario fails if any rule breaks on its
+   runs, and rules that applied are listed. A rule that needs the harness's world is skipped
+   rather than reported as a false failure.
+4. **A cross-flow scenario was refused by the gate**, as designed. "The Claude fence really
+   blocks code during a plan" touches agent_run and guard, so it stays on demand.
+5. **The commit scanner caught a fake secret in a scenario.** Gherkin can't split a string, so
+   the fake secret now lives in a step that builds it at runtime.
+6. **Tests know when they're stale.** Each run fingerprints what the design said about every box
+   it touched. Changing a box marks those tests "may be stale" without blocking anything.
+
 ## 2026-11-30 (later): renamed to Espalier
 
 Semantic OS is now **Espalier**: a fruit tree trained to grow along a frame. The agent grows the

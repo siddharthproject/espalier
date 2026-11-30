@@ -8,7 +8,7 @@ Layout inside the user's project::
                               (see espalier.layers); checked and built like the outer design
     .espalier/             local state (not committed)
         versions/<n>.json     what was built: design text, git commit, receipt summary
-        receipts/<flow>/      the latest check of each flow
+        receipts/<flow>/      the latest compile of each flow
         history/<flow>.jsonl  previous drafts, for undo
         build/                the current build: brief, log, state
         plan/                 the current plan: brief, state, the designs before the agent planned
@@ -38,6 +38,7 @@ from espalier.design import (
     Decision, Design, DesignError, DesignRule, diff_designs, diff_mermaid, parse_design, render_mermaid, slug,
 )
 from espalier.leaks import secret_reason as _secret_reason
+from espalier.scenarios import BUILTIN_PHRASES, EXPLORE, box_hash, observed_then_steps, parse_feature, scenario_text
 from espalier.layers import describe_origins, layer_files, layer_flow_for
 
 PLAN_MODES = {
@@ -56,6 +57,8 @@ DEFAULTS: dict[str, Any] = {
     "code": "src",
     "rules": "checks/rules.py",
     "harness": "checks/harness.py",
+    "steps": "checks/steps.py",  # @given/@when/@then step definitions for scenarios
+    "scenarios": "scenarios",  # kept, on-demand scenarios (.feature); compiler ones live in design/<flow>.feature
     "cases": 100,
     "python": "",  # interpreter for checks; empty = the one running Espalier
     "agent": "claude",  # "claude" or "codex" run headless, fenced; "handoff" waits for your own agent
@@ -289,7 +292,7 @@ class Project:
         return done.stdout
 
     def scaffold(self) -> list[str]:
-        """Add a failing stub to the rules file for every design rule without a check, and a harness
+        """Add a failing stub to the rules file for every design rule without a definition, and a harness
         skeleton if there is none. Stubs fail until someone writes them, so they can't pass by accident."""
         written: list[str] = []
         rules_file = self.root / self.config["rules"]
@@ -325,17 +328,20 @@ class Project:
     # --- checking -------------------------------------------------------------------
 
     def check(self, flow: str, cases: int | None = None) -> dict[str, Any]:
-        """Run the checker on one flow; returns the receipt summary (also saved to disk)."""
+        """Compile one flow: run the code against its design. Returns the receipt summary (also saved to disk)."""
         out = self.state / "receipts" / flow
         python = self.config.get("python") or sys.executable
         args = [
-            python, "-m", "espalier", "check",
+            python, "-m", "espalier", "compile",
             "--design", str(self.design_path(flow)), "--code", str(self.root / self.config["code"]),
             "--cases", str(cases or self.config["cases"]), "--out", str(out),
         ]
-        for key in ("rules", "harness"):
+        for key in ("rules", "harness", "steps"):
             if (self.root / self.config[key]).exists():
                 args += [f"--{key}", str(self.root / self.config[key])]
+        compiler_tests = self.design_path(flow).with_suffix(".feature")
+        if compiler_tests.exists():
+            args += ["--scenarios", str(compiler_tests)]
         started = time.time()
         for stale in ("receipt.json", "receipt.md", "receipt.html", "trace.jsonl"):
             (out / stale).unlink(missing_ok=True)  # a crashed run must not leave the last receipt looking current
@@ -344,7 +350,7 @@ class Project:
         summary_path = out / "receipt.json"
         if not summary_path.exists() or summary_path.stat().st_mtime < started or done.returncode not in (0, 1):
             error = (done.stderr or done.stdout).strip().splitlines()
-            return {"flow": flow, "passed": False, "error": "\n".join(error[-15:]) or "check did not run", "nodes": [], "problems": []}
+            return {"flow": flow, "passed": False, "error": "\n".join(error[-15:]) or "the compiler did not run", "nodes": [], "problems": []}
         return json.loads(summary_path.read_text())
 
     def last_check(self, flow: str) -> dict[str, Any] | None:
@@ -400,7 +406,7 @@ class Project:
         if self.build_state().status in ("running", "checking"):
             raise WorkspaceError("a build is already running")
         if self.plan_state().get("status") in ("running", "waiting_for_agent"):
-            raise WorkspaceError("a plan is in progress; check it (`esp plan --check`) before building")
+            raise WorkspaceError("a plan is in progress; compile it (`esp plan --compile`) before building")
         questions = self.questions()
         if questions:
             listed = "; ".join(f"{q['where']}: {q['topic']}?" for q in questions[:5])
@@ -423,7 +429,7 @@ class Project:
             self._run_agent(brief.read_text(), "build", "handoff")  # writes the contract only
             return self._set_build(
                 status="waiting_for_agent",
-                message=f"Ask your coding agent to follow {brief.relative_to(self.root)}, then press Check.",
+                message=f"Ask your coding agent to follow {brief.relative_to(self.root)}, then press Compile.",
             )
         if wait:
             self._run_agent_loop()
@@ -432,7 +438,7 @@ class Project:
         return self.build_state()
 
     def finish_build(self) -> BuildState:
-        """Check every flow against the agent's work. If all pass, the build waits for approval."""
+        """Compile every flow with the agent's work. If it compiles, the build waits for approval."""
         state = self.build_state()
         if state.status not in ("waiting_for_agent", "failed", "running", "ready"):
             raise WorkspaceError("no build is in progress. Start one first (`esp build`, or Build in the studio).")
@@ -444,29 +450,30 @@ class Project:
             secrets_ = {f: why for f in files if (why := _secret_reason(self.root / f, f))}
             if secrets_:
                 listed = "; ".join(f"{f} ({why})" for f, why in secrets_.items())
-                self._log(f"[{_now()}] checks pass, but refusing to commit files that look like secrets: {listed}")
+                self._log(f"[{_now()}] it compiles, but refusing to commit files that look like secrets: {listed}")
                 return self._set_build(status="failed", files=files, message=(
-                    f"Checks pass, but these files look like they contain secrets and would be committed: {listed}. "
-                    "Remove the secret or add the file to .gitignore, then check again."))
+                    f"It compiles, but these files look like they contain secrets and would be committed: {listed}. "
+                    "Remove the secret or add the file to .gitignore, then compile again."))
             review = self._review(files, state.preexisting)
-            self._log(f"[{_now()}] all checks pass; {len(files)} files changed; waiting for approval")
+            self._log(f"[{_now()}] it compiles; {len(files)} files changed; waiting for approval")
             return self._set_build(status="ready", files=files, review=review, message=(
-                "All checks pass. Review the receipt, the changed checks and files, then approve to record a version."))
+                "It compiles. Review the receipt, the changed rule definitions and files, then approve to record a version."))
         problems = self._problems(results)
         (self.state / "build" / "problems.md").write_text(problems)
         with (self.state / "build" / "attempts.md").open("a") as fh:
             fh.write(f"## Attempt {state.attempts + 1} failed ({_now()})\n\n{problems}\n\n")
         self.write_brief(problems=problems)
-        self._log(f"[{_now()}] checks failed:\n{problems}")
+        self._log(f"[{_now()}] it doesn't compile:\n{problems}")
         return self._set_build(status="failed", attempts=state.attempts + 1,
-                               message="Checks failed. The brief now lists the problems; fix them and check again, or edit the design.")
+                               message="It doesn't compile. The brief now lists the problems; fix them and compile again, or edit the design.")
 
     def _review(self, files: list[str], preexisting: list[str]) -> dict[str, Any]:
         """What an approver should look at besides the receipt."""
         code = self.config["code"].rstrip("/") + "/"
         designs = self.config["designs"].rstrip("/") + "/"
-        checks = [self.config["rules"], self.config["harness"]]
-        known = lambda f: (f.startswith((code, designs)) or f in checks or f in (CONFIG_FILE, ".gitignore", *AGENT_FILES))  # noqa: E731
+        checks = [self.config["rules"], self.config["harness"], self.config["steps"]]
+        scenarios = self.config["scenarios"].rstrip("/") + "/"
+        known = lambda f: (f.startswith((code, designs, scenarios)) or f in checks or f in (CONFIG_FILE, ".gitignore", *AGENT_FILES))  # noqa: E731
         diffs = {f: self._file_diff(f) for f in files if f in checks}
         return {
             "checks_diff": diffs,
@@ -492,19 +499,19 @@ class Project:
         """
         state = self.build_state()
         if state.status != "ready":
-            raise WorkspaceError("there is no checked build waiting for approval (run a build and a check first)")
+            raise WorkspaceError("there is no compiled build waiting for approval (build, then compile)")
         if self._changed_files() != state.files:
-            raise WorkspaceError("files changed after the check ran; check again before approving")
+            raise WorkspaceError("files changed after it compiled; compile again before approving")
         others = state.review.get("other_files", [])
         if others and not include_other:
             raise WorkspaceError(
-                "these files are outside the code, checks and design, and would be committed too: " + ", ".join(others[:8])
+                "these files are outside the code, rules, tests and design, and would be committed too: " + ", ".join(others[:8])
                 + ". Remove them or add them to .gitignore, or commit them on purpose: `esp approve --include-other`, "
                 "or tick 'also commit' in the studio.")
         results = {flow: self.last_check(flow) or {} for flow in self.flows()}
         stale = [f for f, r in results.items() if not r.get("passed")]
         if stale:
-            raise WorkspaceError(f"the latest check of {', '.join(stale)} is not a pass; check again")
+            raise WorkspaceError(f"the latest compile of {', '.join(stale)} did not compile; compile again")
         summary = [f"{flow}: {c}" for flow, changes in self.pending().items() for c in changes]  # what really changed
         version = self.record_version(summary or ["(no design changes)"], results, files=state.files,
                                       approved_by=approver or self._git_user(), note=note, via=via, attempts=state.attempts)
@@ -514,7 +521,7 @@ class Project:
 
     def reject(self) -> BuildState:
         """Leave the agent's changes in place but do not record them; the build goes back to failed."""
-        return self._set_build(status="failed", message="Not approved. Change the code or the design, then check again.")
+        return self._set_build(status="failed", message="Not approved. Change the code or the design, then compile again.")
 
     def _run_agent_loop(self) -> None:
         try:
@@ -525,7 +532,7 @@ class Project:
                 agent = self.build_state().mode
                 self._log(f"[{_now()}] round {round_}: {_AGENT_NAMES.get(agent, agent)} is building from {brief.relative_to(self.root)}")
                 self._run_agent(brief.read_text(), "build", agent)
-                self._log(f"[{_now()}] round {round_}: checking")
+                self._log(f"[{_now()}] round {round_}: compiling")
                 state = self.finish_build()
                 if state.status == "ready":
                     return
@@ -562,7 +569,7 @@ class Project:
         path.write_text(_BRIEF.format(
             code=self.config["code"], rules=self.config["rules"], harness=self.config["harness"],
             designs=self.config["designs"], flows="\n\n".join(sections),
-            problems=f"\n## Problems from the last check: fix these first\n\n{problems}\n" if problems else "",
+            problems=f"\n## Problems from the last compile: fix these first\n\n{problems}\n" if problems else "",
         ))
         return path
 
@@ -574,7 +581,7 @@ class Project:
                 continue
             out.append(f"### {flow}")
             if result.get("error"):
-                out.append(f"The check could not run:\n```\n{result['error']}\n```")
+                out.append(f"The compiler could not run:\n```\n{result['error']}\n```")
             out += [f"- {p}" for p in result.get("problems", [])]
         return "\n".join(out)
 
@@ -611,8 +618,8 @@ class Project:
         if agent == "handoff":
             self._run_agent(brief.read_text(), "plan", "handoff")  # writes the contract only
             return self._set_plan(status="waiting_for_agent", message=(
-                f"Ask your coding agent to follow {brief.relative_to(self.root)}, then press Check plan "
-                "(`esp plan --check`)."))
+                f"Ask your coding agent to follow {brief.relative_to(self.root)}, then press Compile plan "
+                "(`esp plan --compile`)."))
         def run() -> None:
             try:
                 self._run_agent(brief.read_text(), "plan", agent)
@@ -659,11 +666,11 @@ class Project:
             for flow in self.flows():
                 discover_layers(self.draft(flow), self.design_path(flow))  # misplaced or mislabeled layers fail here
         except (DesignError, WorkspaceError) as exc:
-            return self._set_plan(status="failed", message=f"The plan does not parse: {exc}. Fix it and check again.")
+            return self._set_plan(status="failed", message=f"The plan does not parse: {exc}. Fix it and compile again.")
         wrote_code = [f for f in self._dirty_code() if f not in state.get("code_before", [])]
         if wrote_code:
             notes.append(f"the agent changed code while planning ({', '.join(wrote_code[:5])}); planning should not "
-                         "write code. Those changes are still in your working tree; the build will check them.")
+                         "write code. Those changes are still in your working tree; the build will compile them.")
         questions = self.questions()
         message = (f"Plan ready, {len(questions)} question(s) for you." if questions
                    else "Plan ready. Nothing is waiting on you; build when you like.")
@@ -821,6 +828,258 @@ class Project:
         recorded = next(d for d in self.draft(flow).decisions if d.key == key)
         return {"id": f"{flow}|{key}", "text": recorded.text(), "origin": recorded.origin}
 
+    # --- testing: scenarios, on demand or in the compiler ----------------------------
+    #
+    # A test is evidence that behavior is built the way the design says. Scenarios in the compiler
+    # (design/<flow>.feature) run on every check. Everything else runs when you ask: kept ones in
+    # scenarios/, run-once ones in .espalier/scratch/ (not committed). A self-contained test can be
+    # moved into the compiler (the promote flow decides); others stay on demand.
+
+    def _scratch(self) -> Path:
+        return self.state / "scratch"
+
+    def test_files(self) -> dict[str, list[Path]]:
+        designs = self.root / self.config["designs"]
+        kept = self.root / self.config["scenarios"]
+        return {
+            "compiler": sorted(designs.glob("*.feature")) if designs.is_dir() else [],
+            "kept": sorted(kept.rglob("*.feature")) if kept.is_dir() else [],
+            "scratch": sorted(self._scratch().glob("*.feature")) if self._scratch().is_dir() else [],
+        }
+
+    def _results(self) -> dict[str, Any]:
+        path = self.state / "tests" / "results.json"
+        return json.loads(path.read_text()) if path.exists() else {}
+
+    def _all_drafts(self) -> dict[str, Design]:
+        out = {}
+        for name in self.designs():
+            try:
+                out[name] = self.draft(name)
+            except DesignError:
+                pass
+        return out
+
+    def tests(self) -> list[dict[str, Any]]:
+        """Every scenario, where it lives, how it last ran, and whether a box it touches changed since."""
+        results, drafts, out = self._results(), self._all_drafts(), []
+        from_checks = {}  # compiler tests also run with every check: use that run when it is newer
+        for flow in self.flows():
+            check = self.last_check(flow) or {}
+            for sc in check.get("scenarios", []):
+                from_checks[sc["id"]] = {**sc, "ran_at": check.get("created_at", ""), "steps": [], "path": [], "rules": [],
+                                         "tags": [], "hashes": {}, "in_check": True}
+        for level, files in self.test_files().items():
+            for file in files:
+                rel = file.relative_to(self.root).as_posix()
+                for sc in parse_feature(file.read_text(), rel):
+                    last = results.get(sc.id)
+                    checked = from_checks.get(sc.id)
+                    if checked and (not last or checked["ran_at"] > last.get("ran_at", "")):
+                        last = checked
+                    changed = [n for n, h in (last or {}).get("hashes", {}).items() if h and box_hash(drafts, n) != h]
+                    out.append({"id": sc.id, "name": sc.name, "file": rel, "level": level, "tags": sc.tags,
+                                "boxes": sc.boxes, "exploration": sc.exploration, "text": scenario_text(sc),
+                                "steps": [{"keyword": st.keyword, "text": st.text} for st in sc.steps],
+                                "last": last, "stale": changed})
+        return out
+
+    def test_run(self, ids: list[str] | None = None, level: str | None = None, repeat: int = 1) -> list[dict[str, Any]]:
+        """Run scenarios now (all on-demand ones by default), with recording on."""
+        files = self.test_files()
+        if ids:
+            wanted = {i.split("::", 1)[0] for i in ids}
+            chosen = [f for fs in files.values() for f in fs if f.relative_to(self.root).as_posix() in wanted]
+        elif level:
+            chosen = files.get(level, [])
+        else:
+            chosen = files["kept"] + files["scratch"]  # on demand; compiler tests run with every check
+        if not chosen:
+            return []
+        out = self.state / "tests" / "last-run.json"
+        python = self.config.get("python") or sys.executable
+        args = [python, "-m", "espalier", "scenarios", "--designs", str(self.root / self.config["designs"]),
+                "--root", str(self.root), "--out", str(out), "--repeat", str(repeat)]
+        for f in chosen:
+            args += ["--file", str(f)]
+        for i in ids or []:
+            args += ["--only", i]
+        for key in ("steps", "rules"):
+            if (self.root / self.config[key]).exists():
+                args += [f"--{key}", str(self.root / self.config[key])]
+        out.unlink(missing_ok=True)
+        env = {**os.environ, "PYTHONPATH": os.pathsep.join([str(PACKAGE_ROOT), str(self.root), os.environ.get("PYTHONPATH", "")])}
+        done = subprocess.run(args, capture_output=True, text=True, cwd=self.root, env=env, timeout=900)
+        if not out.exists():
+            raise WorkspaceError("the scenarios could not run:\n" + "\n".join((done.stderr or done.stdout).strip().splitlines()[-12:]))
+        results = json.loads(out.read_text())
+        store = self._results()
+        for r in results:
+            r["ran_at"] = _now()
+            store[r["id"]] = r
+        (self.state / "tests" / "results.json").write_text(json.dumps(store, indent=2, default=str))
+        return results
+
+    def test_save(self, text: str, level: str = "scratch", file: str | None = None, name: str = "") -> str:
+        """Save scenarios: into an existing feature file, or a new one at the chosen level."""
+        if not parse_feature(text):
+            raise WorkspaceError("no scenario found: write `Scenario: …` followed by Given/When/Then steps")
+        if file:
+            path = (self.root / file).resolve()
+            if not any(path == f.resolve() for fs in self.test_files().values() for f in fs):
+                raise WorkspaceError(f"{file} is not a scenarios file of this project")
+            if path.parent == (self.root / self.config["designs"]).resolve():
+                raise WorkspaceError("scenarios in the compiler change only by moving a test in (or by editing the design yourself)")
+        else:
+            if level not in ("kept", "scratch"):
+                raise WorkspaceError("new tests start on demand (kept or run once); move them into the compiler afterwards")
+            folder = self.root / self.config["scenarios"] if level == "kept" else self._scratch()
+            folder.mkdir(parents=True, exist_ok=True)
+            base = slug(name or parse_feature(text)[0].name)[:48] or "test"
+            path = folder / f"{base}.feature"
+            n = 2
+            while path.exists():
+                path, n = folder / f"{base}-{n}.feature", n + 1
+        body = text if text.lstrip().startswith(("Feature:", "@", "#")) and "Feature:" in text else f"Feature: {name or 'tests'}\n\n" + text
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(body.rstrip("\n") + "\n")
+        return path.relative_to(self.root).as_posix()
+
+    def test_update(self, scenario_id: str, text: str) -> str:
+        """Replace one scenario in its file, leaving the others as they are. Returns its new id."""
+        found, path = self._scenario(scenario_id)
+        if found["level"] == "compiler":
+            raise WorkspaceError("a compiler test is part of the design: move it out, or edit the design file yourself")
+        new = parse_feature(text)
+        if len(new) != 1:
+            raise WorkspaceError("write exactly one `Scenario:` here (add more as new tests)")
+        lines = path.read_text().splitlines()
+        sc = next(s for s in parse_feature("\n".join(lines)) if s.name == found["name"])
+        start = sc.line - 1
+        while start > 0 and lines[start - 1].strip().startswith("@"):
+            start -= 1
+        end = sc.line
+        while end < len(lines) and not lines[end].strip().startswith(("Scenario:", "Example:", "@")):
+            end += 1
+        block = ["  " + line if line.strip() else line for line in scenario_text(new[0]).splitlines()]
+        path.write_text("\n".join(lines[:start] + block + [""] + lines[end:]).rstrip("\n") + "\n")
+        return f"{found['file']}::{new[0].name}"
+
+    def _scenario(self, scenario_id: str) -> tuple[dict[str, Any], Path]:
+        found = next((t for t in self.tests() if t["id"] == scenario_id), None)
+        if found is None:
+            raise WorkspaceError(f"no test {scenario_id!r}")
+        return found, self.root / found["file"]
+
+    def test_keep(self, scenario_id: str) -> dict[str, Any]:
+        """A run-once test becomes kept (committed, on demand)."""
+        found, path = self._scenario(scenario_id)
+        if found["level"] != "scratch":
+            raise WorkspaceError("only a run-once test can be kept; this one is already committed")
+        sc = next(s for s in parse_feature(path.read_text(), found["file"]) if s.name == found["name"])
+        new_file = self.test_save(scenario_text(sc), level="kept", name=found["name"])
+        self._drop(path, sc.name)
+        return {"file": new_file, "id": f"{new_file}::{sc.name}"}
+
+    def test_promote(self, scenario_id: str) -> dict[str, Any]:
+        """Move a test into the compiler, if it is small enough (it is run twice first)."""
+        from espalier.agents.promote import promote
+        found, _ = self._scenario(scenario_id)
+        if found["level"] == "compiler":
+            raise WorkspaceError("it is already part of the compiler")
+        runs = self.test_run([scenario_id], repeat=2)
+        if not runs:
+            raise WorkspaceError("the test did not run")
+        result = promote(str(self.root), runs[0], designs=self.config["designs"].rstrip("/"))
+        return {"moved": result.moved, "message": result.message, "destination": result.destination}
+
+    def test_delete(self, scenario_id: str) -> None:
+        found, path = self._scenario(scenario_id)
+        if found["level"] == "compiler":
+            raise WorkspaceError("a compiler test is part of the design: remove it by editing the design")
+        self._drop(path, found["name"])
+
+    def _drop(self, path: Path, name: str) -> None:
+        from espalier.agents.promote import _without
+        text = path.read_text()
+        sc = next(s for s in parse_feature(text) if s.name == name)
+        rest = _without(text, sc.line)
+        if parse_feature(rest):
+            path.write_text(rest)
+        else:
+            path.unlink()
+
+    def test_resolve(self, scenario_id: str, action: str) -> dict[str, Any]:
+        """Settle behavior an exploration found that nobody decided.
+
+        ``keep``: what happens now is what you want. The test is rewritten with Then steps that pin it
+        down, and kept. ``question``: make it an open question on the box, for a plan to settle."""
+        found, path = self._scenario(scenario_id)
+        last = found.get("last") or {}
+        if not last.get("undecided"):
+            raise WorkspaceError("run the test first: only an exploration that found undecided behavior can be resolved")
+        if action == "keep":
+            steps = [s for s in found["steps"] if s["text"].lower().strip() != EXPLORE]
+            body = [f"    {s['keyword']} {s['text']}" for s in steps] + [f"    Then {t}" for t in observed_then_steps(last)]
+            tags = [t for t in found["tags"] if t != "what-if"] + ["stated"]
+            text = " ".join("@" + t for t in tags) + f"\nScenario: {found['name']}\n" + _regroup("\n".join(body)) + "\n"
+            new_file = self.test_save(text, level="kept", name=found["name"])
+            self._drop(path, found["name"])
+            return {"file": new_file, "message": "Kept: the behavior is now stated by you and verified whenever the test runs."}
+        if action == "question":
+            box = (last["undecided"].get("boxes") or [None])[-1]
+            design, step = self._design_of(box) if box else (self.flows()[0], None)
+            decided = self.record_decision(design, f"when {found['name']}", "?", step=step, origin="open",
+                                           options=[f"keep what it does now: {last['undecided']['end']}", "something else"])
+            return {"message": f"Asked on the box: {decided['text']}", "decision": decided}
+        raise WorkspaceError("action must be 'keep' or 'question'")
+
+    def _design_of(self, node_id: str) -> tuple[str, str | None]:
+        names = sorted((n for n in self.designs() if node_id.startswith(n + ".")), key=len, reverse=True)
+        if names:
+            return names[0], node_id[len(names[0]) + 1:]
+        return node_id, None
+
+    def test_draft(self, description: str, flow: str | None = None, box: str | None = None) -> str:
+        """Write Gherkin from what you want tested (a model drafts it; you review it before saving)."""
+        flow = flow or self.flows()[0]
+        designs = "\n\n".join(f"```mermaid\n{self.draft_text(n).strip()}\n```" for n in [flow, *self.layers(flow)])
+        steps_file = self.root / self.config["steps"]
+        known = re.findall(r"""@(given|when|then)\(\s*["'](.+?)["']\s*\)""", steps_file.read_text()) if steps_file.exists() else []
+        prompt = _DRAFT_TESTS.format(designs=designs, builtin="\n".join(f"- Then {p}" for p in BUILTIN_PHRASES),
+                                     known="\n".join(f"- {k.title()} {p}" for k, p in known) or "(none yet)",
+                                     box=f"The test is about the box '{box}' (tag it @box:{box})." if box else "",
+                                     description=description)
+        reply = self._llm(prompt)
+        match = re.search(r"```(?:gherkin|feature)?\s*\n(.*?)```", reply, re.S)
+        text = (match.group(1) if match else reply).strip() + "\n"
+        if not parse_feature(text):
+            raise WorkspaceError(f"the model did not return a scenario. It said: {reply.strip()[:300]}")
+        return text
+
+    def test_brief(self) -> Path:
+        """The brief for writing step definitions: which steps the tests use that nothing defines yet."""
+        undefined: dict[str, list[str]] = {}
+        for t in self.tests():
+            for st in (t.get("last") or {}).get("steps", []):
+                if st["status"] == "undefined":
+                    undefined.setdefault(f"{st['keyword']} {st['text']}", []).append(t["name"])
+        path = self.state / "tests" / "brief.md"
+        path.parent.mkdir(parents=True, exist_ok=True)
+        listed = "\n".join(f"- `{s}` (used by: {', '.join(sorted(set(n)))})" for s, n in undefined.items()) or "- (run the tests first to find them)"
+        path.write_text(_STEPS_BRIEF.format(steps=self.config["steps"], undefined=listed,
+                                            builtin="\n".join(f"- `Then {p}`" for p in BUILTIN_PHRASES)))
+        return path
+
+    def test_steps(self, agent: str | None = None) -> dict[str, Any]:
+        """Have an agent write the missing step definitions (or hand the brief to your own)."""
+        agent = agent or self.config["agent"]
+        brief = self.test_brief()
+        run = self._run_agent(brief.read_text(), "build", agent)
+        if agent == "handoff":
+            return {"status": "waiting_for_agent", "message": f"Ask your agent to follow {brief.relative_to(self.root)}, then run the tests."}
+        return {"status": "done", "message": run.tail[-300:]}
+
     # --- versions -------------------------------------------------------------------
 
     def versions(self) -> list[Version]:
@@ -910,9 +1169,9 @@ class Project:
             failing = [f for f, r in results.items() if not r.get("passed")]
             if failing and not force:
                 raise WorkspaceError(
-                    f"the checks fail on version {number}'s code ({', '.join(failing)}: "
+                    f"version {number}'s code ({', '.join(failing)}: "
                     + "; ".join((results[f].get("problems") or [results[f].get("error", "")])[0] for f in failing)
-                    + "). That can be the old code or the checker setup. Nothing was changed. "
+                    + ") does not compile any more. That can be the old code or the test setup. Nothing was changed. "
                     "Use `esp rollback --force` (or force in the studio) to roll back anyway.")
             files = self._changed_files()
         except Exception:
@@ -922,7 +1181,7 @@ class Project:
         if foreign:
             summary.append(f"This also undid {len(foreign)} commit(s) made outside Espalier: " + "; ".join(foreign[:5]))
         version = self.record_version(summary, results, files=files, approved_by=approver or self._git_user(),
-                                      note="rollback" + (" (forced, checks failing)" if failing else ""), rollback_of=number)
+                                      note="rollback" + (" (forced, did not compile)" if failing else ""), rollback_of=number)
         self._log(f"[{_now()}] rolled back to version {number}; recorded version {version.number}")
         self._set_build(status="passed", mode="rollback", version=version.number, summary=summary, files=files,
                         message=f"Rolled back to v{number}; recorded as v{version.number}.")
@@ -1000,6 +1259,7 @@ class Project:
                          for i, v in enumerate(reversed(self.versions()))],
             "build": asdict(self.build_state()), "log": self.build_log(80),
             "questions": self._safe(self.questions, []), "plan": self.plan_state(), "plan_modes": PLAN_MODES,
+            "tests": self._safe(self.tests, []), "builtin_steps": BUILTIN_PHRASES,
         }
 
     @staticmethod
@@ -1192,6 +1452,69 @@ def _apply(design: Design, op: str, a: dict[str, Any]) -> str:
     raise WorkspaceError(f"unknown edit '{op}'")
 
 
+def _regroup(body: str) -> str:
+    """Repeated keywords read as And: "Then a / Then b" becomes "Then a / And b"."""
+    out, last = [], None
+    for line in body.splitlines():
+        word, _, rest = line.strip().partition(" ")
+        out.append(f"    {'And' if word == last else word} {rest}")
+        last = word
+    return "\n".join(out)
+
+
+_DRAFT_TESTS = """You write behavior tests in Gherkin for Espalier, a design-first programming system.
+
+The design (Mermaid flowcharts; boxes are steps, labels in [] or {{}}):
+{designs}
+
+Then steps that are built in (they verify the recorded runs; use the box labels exactly, in quotes):
+{builtin}
+
+Step definitions the project already has (reuse their wording when they fit):
+{known}
+
+{box}
+What the user wants to test: {description}
+
+Write one to three scenarios. Rules:
+- Given steps set up the situation, When steps run the flow, Then steps say what must have happened.
+- Prefer the built-in Then steps for anything about the design (which arrow, which box ran, timing).
+- If the user asks "what if" or wants to explore, end with "Then show what happens" and tag it @what-if.
+- Tag a scenario @box:<step id> when it is about one box; tag @real if it needs real services.
+- Reply with only the Gherkin in a ```gherkin block (no Feature line needed).
+"""
+
+_STEPS_BRIEF = """# Step definitions brief from Espalier
+
+Write the missing step definitions in `{steps}`. Do not change any `.feature` file or the design:
+the scenarios are the user's words, and the steps only connect them to the code.
+
+```python
+from espalier.scenarios import given, when, then
+
+@given("the gateway declines cart {{cart}}")
+def declines(ctx, cart):
+    ctx.gateway = FakeGateway(declines={{cart}})   # set up fakes on ctx
+
+@when("the customer checks out cart {{cart}}")
+def checkout(ctx, cart):
+    return Checkout(ctx.store, ctx.gateway).run(cart)   # the return value becomes ctx.result
+```
+
+- `{{name}}` in a pattern matches one word or a quoted string, and is passed in as an argument
+  (numbers are converted).
+- A When step that raises does not fail the test: the error goes in `ctx.error`, so a Then can verify
+  it. Given and Then steps fail the test when they raise or `assert` fails.
+- These Then steps are built in and need no definition:
+{builtin}
+- Every run is recorded, so `ctx.runs_of("Charge card")` gives the recorded runs of a box.
+
+## Steps the tests use that nothing defines yet
+
+{undefined}
+"""
+
+
 def _find(design: Design, value: str) -> str:
     value = value.strip()
     if value in design.labels:
@@ -1268,7 +1591,7 @@ Rules for the format:
   never rename an existing id, only its label.
 - Arrows: a --> b, with optional labels a -->|yes| b.
 - Behavior rules are comment lines: `%% rule <step_id>: <plain sentence>` for one step,
-  `%% rule: <sentence>` for the whole flow. Write rules as checkable facts about inputs and outputs.
+  `%% rule: <sentence>` for the whole flow. Write rules as verifiable facts about inputs and outputs.
 - `%% nondeterministic: <ids>` lists steps that may give different results for the same input
   (LLM calls, clocks, randomness). `%% io: <patterns>` lists the project's I/O calls.
 - Keep everything the instruction does not ask to change exactly as it is.
@@ -1330,7 +1653,7 @@ files under `{designs}/`. The user reviews the plan before anything is built.
    ```
 
    Same format as the flow: steps, labeled arrows for decisions, `%% rule <step>: ...` for
-   checkable facts about the inner steps, `%% nondeterministic: <steps>` for inner steps that
+   verifiable facts about the inner steps, `%% nondeterministic: <steps>` for inner steps that
    may vary. Every I/O call must get an inner step of its own, so tests can replace it. A box
    that is simple and pure needs no inner layer. Go one more level down only if an inner step
    is itself complex.
@@ -1351,7 +1674,7 @@ files under `{designs}/`. The user reviews the plan before anything is built.
 ## The design
 
 {flows}
-When you are done, Espalier checks the plan and shows the user what you filled in.
+When you are done, Espalier compiles the plan and shows the user what you filled in.
 """
 
 
@@ -1371,12 +1694,12 @@ message instead.
 - Clock, randomness and IDs are only used inside steps the design marks `%% nondeterministic`,
   or are passed in (inject a clock or ID source).
 - A decision (a step with labeled arrows) calls `choose("<label>")` (`from espalier import choose`)
-  with the label of the arrow it takes. The checker fails runs that go down another arrow.
+  with the label of the arrow it takes. The compiler fails runs that go down another arrow.
 - A `with node("<flow>.x", amount=amount) as step:` block records its keyword arguments as inputs;
   call `step.output(value)` to record what it produced.
 - If a step handles a separate request (it runs at a different time from the rest), it belongs in
   its own flow with its own entry point.
-- Every `%% rule` line needs exactly one check in `{rules}`. A rule on a step is `@rule("<flow>.<step>", ...)`;
+- Every `%% rule` line needs exactly one `@rule` definition in `{rules}`. A rule on a step is `@rule("<flow>.<step>", ...)`;
   a rule on the whole flow (`%% rule: ...`) is `@rule("<flow>", ...)` and sees the entry point's run.
   `esp scaffold` writes failing stubs with the exact text:
 
@@ -1392,13 +1715,13 @@ message instead.
       return None if <rule holds> else "<counterexample in plain words>"
   ```
 
-  Rules also run on runs where the step raised. Write each check from the rule's text, not from
-  your implementation: it must be able to fail. The checker alters outputs to confirm that it can,
+  Rules also run on runs where the step raised. Write each definition from the rule's text, not from
+  your implementation: it must be able to fail. The compiler alters outputs to confirm that it can,
   and fails rules that never apply.
 - **Inner layers.** A box with an inner layer (`### Inner layer` below) is built from it: each inner step
   `y` of box `<flow>.<box>` is a function decorated `@node("<flow>.<box>.y")`, called by the box's own
-  function in the order of the inner arrows. Every inner layer is checked exactly like the flow: I/O
-  inside the box must happen inside one of its inner steps, and its rules need checks too.
+  function in the order of the inner arrows. Every inner layer is compiled exactly like the flow: I/O
+  inside the box must happen inside one of its inner steps, and its rules need definitions too.
 - Prefer decorated functions over `with node(...)` blocks for any step that does I/O or varies, so tests
   can replace it: `with override("<flow>.<box>.y", raises=SomeError()):` or `returns=...` (from
   `espalier import override`). Use overrides in the harness to reach failure paths (declines,
@@ -1407,14 +1730,14 @@ message instead.
   a table layout, a retry policy), add it to that box's inner layer as
   `%% decision <step>: <topic> = <choice> (filled)`, or `(assumed)` if it changes behavior the user
   would notice. Using a database, network, payment, LLM or messaging library without a decision that
-  names it fails the check.
+  names it doesn't compile.
 - `{harness}` defines `run(cases, seed)`: build a small test world (fake external services,
   seeded randomness), call each flow's entry point `cases` times with varied generated inputs
   that reach every arrow and every rule's case (including failures, limits and edge cases),
-  and return the world. Same seed, same runs. An arrow or step no case reaches fails the check.
+  and return the world. Same seed, same runs. An arrow or step no case reaches doesn't compile.
 
 ## The design
 
 {flows}
-When you are done, Espalier checks the code against the design. You do not need to run it.
+When you are done, Espalier compiles the code against the design. You do not need to run it.
 """

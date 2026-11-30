@@ -14,6 +14,8 @@ from pathlib import Path
 
 from espalier.agents import handle, guard, run_agent
 from espalier.agents.files import view_file
+from espalier.agents.promote import promote
+from espalier.agents.browse import browse
 from espalier.agents.agent_run import BEGIN, END, AgentError
 
 FAKE_AGENT = """import pathlib, sys
@@ -40,7 +42,7 @@ class FakeBackend:
     def check(self, flow):
         if flow == "broken":
             return {"passed": False, "problems": ["Charge card: no code is annotated"]}
-        return {"passed": True, "headline": "PASS · 3 of 3 steps checked by rules"}
+        return {"passed": True, "headline": "COMPILES · 3 of 3 steps verified by rules"}
 
     def explain(self, flow):
         return f"{flow or 'all flows'}: your design"
@@ -64,6 +66,8 @@ class World:
     backend: FakeBackend = field(default_factory=FakeBackend)
     runnable: set = field(default_factory=set)  # tool names call_tool actually runs
     file_root: str = ""  # the project the file viewer reads from
+    browse_home: str = ""  # the fake home folder the folder browser runs in
+    promoted: dict = field(default_factory=dict)  # scenario id -> (project root, the scenario's steps before it moved)
     big_line: str = "x" * 99 + "\n"
 
 
@@ -77,6 +81,8 @@ def run(cases, seed):
     _guard_calls(world, rng, cases * 2)
     _mcp_messages(world, rng, cases)
     _file_views(world, rng, cases)
+    _promotions(world, rng, max(24, cases // 3))
+    _browsing(world, rng, cases)
     return world
 
 
@@ -159,7 +165,7 @@ def _mcp_messages(world, rng, count):
         'not json at all',
         '[1, 2]',
         '{"jsonrpc":"2.0","id":3,"method":"tools/call","params":{"name":"esp_nope"}}',
-        '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"esp_check","arguments":["x"]}}',
+        '{"jsonrpc":"2.0","id":4,"method":"tools/call","params":{"name":"esp_compile","arguments":["x"]}}',
         '{"jsonrpc":"2.0","id":5,"method":"tools/call","params":{"name":"esp_record_decision","arguments":{"flow":"nope","topic":"t","choice":"c"}}}',
     ]
     for line in fixed:
@@ -174,7 +180,7 @@ def _mcp_messages(world, rng, count):
         elif pick < 0.25:
             message = {"jsonrpc": "2.0", "id": mid, "method": rng.choice(["resources/list", "prompts/list"])}
         else:
-            name = rng.choice(["esp_brief", "esp_check", "esp_explain", "esp_questions", "esp_record_decision",
+            name = rng.choice(["esp_brief", "esp_compile", "esp_explain", "esp_questions", "esp_record_decision",
                                "esp_record_decision", "esp_record_decision", "esp_rm"])
             args = {"flow": rng.choice(["orders", "orders.save", "broken"]),
                     "topic": f"topic {n}", "choice": rng.choice(["Postgres", "?", "retry once"]),
@@ -217,3 +223,65 @@ def _file_views(world, rng, count):
     for n in range(count):
         asked = ASKED[n % len(ASKED)] if n < len(ASKED) * 2 else rng.choice(ASKED)
         view_file(str(root), asked.replace("/{root}", str(root.resolve())))
+
+
+FEATURE = """Feature: checkout tests
+  Background:
+    Given a store with two items
+
+  @box:charge_card
+  Scenario: declined card
+    Given the gateway declines cart "c1"
+    When the customer checks out cart "c1"
+    Then "Declined?" takes "yes"
+
+  @real
+  Scenario: real gateway
+    When the customer checks out cart "c2"
+    Then it succeeds
+
+  Scenario: slow one
+    When 500 carts check out
+    Then "Charge card" answers within 200 ms for 95% of runs
+"""
+
+
+def _promotions(world, rng, count):
+    from espalier.scenarios import parse_feature
+    for n in range(count):
+        root = world.base / f"promote{n}"
+        (root / "scenarios").mkdir(parents=True)
+        (root / "design").mkdir()
+        if n % 3 == 0:
+            (root / "design" / "checkout.feature").write_text("Feature: checkout\n\n  Scenario: already here\n    Then it succeeds\n")
+        (root / "scenarios" / "checkout.feature").write_text(FEATURE)
+        scenarios = parse_feature(FEATURE, "scenarios/checkout.feature")
+        pick = scenarios[n % len(scenarios)] if n < 9 else rng.choice(scenarios)
+        result = {"id": pick.id, "name": pick.name, "tags": pick.tags,
+                  "status": rng.choice(["passed", "passed", "passed", "failed", "undefined"]) if n >= 6 else "passed",
+                  "flows": rng.choice([["checkout"], ["checkout"], ["checkout", "refunds"], []]) if n >= 6 else ["checkout"],
+                  "deterministic": rng.random() > 0.2 if n >= 6 else True,
+                  "slowest_ms": rng.choice([3.5, 40.0, 900.0, 2500.0]) if n >= 6 else 12.0}
+        world.promoted[pick.id + f"@{n}"] = (str(root), [(s.keyword, s.text) for s in pick.steps], pick.tags)
+        promote(str(root), result)
+
+
+def _browsing(world, rng, count):
+    home = world.base / "home"
+    for rel in ["projects/shop", "projects/notes", "projects/old-one", "Documents/taxes", ".ssh", "projects/.cache",
+                "projects/shop/design"]:
+        (home / rel).mkdir(parents=True, exist_ok=True)
+    (home / "projects/shop/espalier.json").write_text("{}")
+    (home / "projects/old-one/semantic-os.json").write_text("{}")
+    (home / "projects/notes/todo.txt").write_text("files are never listed")
+    (home / ".ssh/id_rsa").write_text("never listed")
+    outside = world.base / "outside-home"
+    (outside / "secret-project").mkdir(parents=True)
+    (outside / "secret-project/espalier.json").write_text("{}")
+    (home / "projects/escape").symlink_to(outside)
+    world.browse_home = str(home)
+    asks = ["", "projects", "projects/shop", "Documents", "/etc", "..", "../outside-home", str(outside),
+            "projects/escape", "projects/notes/todo.txt", "missing", ".ssh", str(home / "projects"), "~"]
+    for n in range(count):
+        asked = asks[n % len(asks)] if n < len(asks) * 2 else rng.choice(asks)
+        browse(asked, str(home))

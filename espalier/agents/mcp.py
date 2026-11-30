@@ -1,7 +1,7 @@
 """The Espalier tools for any agent that speaks MCP (Claude Code, Codex). Built from design/mcp.mmd.
 
 One JSON-RPC message in, at most one reply out. The tools act through a backend (the project),
-so the agent can check its own work and record decisions inside its loop, instead of learning
+so the agent can compile its own work and record decisions inside its loop, instead of learning
 about problems only when a round ends. A decision the agent records is never *stated*.
 """
 from __future__ import annotations
@@ -19,8 +19,8 @@ TOOLS: dict[str, dict[str, Any]] = {
         "description": "The current brief: what to build (or plan) and the contract the code must follow.",
         "inputSchema": {"type": "object", "properties": {}},
     },
-    "esp_check": {
-        "description": "Check the code against the designs now. Returns pass/fail and every problem to fix.",
+    "esp_compile": {
+        "description": "Compile the code against the designs now. Says whether it compiles, and lists every problem to fix.",
         "inputSchema": {"type": "object", "properties": {"flow": {"type": "string", "description": "one flow (default: all)"}}},
     },
     "esp_explain": {
@@ -100,7 +100,7 @@ def initialize(message: dict) -> dict:
     asked = (message.get("params") or {}).get("protocolVersion")
     return {"protocolVersion": asked or PROTOCOL_VERSION, "capabilities": {"tools": {}},
             "serverInfo": {"name": "espalier", "version": "0.1"},
-            "instructions": "Espalier: check your work against the designs (esp_check) before you finish; "
+            "instructions": "Espalier: compile your work against the designs (esp_compile) before you finish; "
                             "record lower-level choices with esp_record_decision; never edit the user's own designs."}
 
 
@@ -121,7 +121,7 @@ def call_tool(message: dict, backend: Backend) -> dict:
     try:
         if name == "esp_brief":
             return _result(backend.brief())
-        if name == "esp_check":
+        if name == "esp_compile":
             return _check_result(backend.check(args.get("flow")))
         if name == "esp_explain":
             return _result(backend.explain(args.get("flow")))
@@ -145,9 +145,9 @@ def call_tool(message: dict, backend: Backend) -> dict:
 
 def _check_result(summary: dict[str, Any]) -> dict:
     if summary.get("passed"):
-        return _result("PASS. " + summary.get("headline", ""))
+        return _result("It compiles. " + summary.get("headline", ""))
     problems = "\n".join(f"- {p}" for p in summary.get("problems", [])) or summary.get("error", "")
-    return _result(f"FAIL. Fix these, then check again:\n{problems}", error=False)
+    return _result(f"It doesn't compile. Fix these, then compile again:\n{problems}", error=False)
 
 
 def _result(text: str, error: bool = False) -> dict:

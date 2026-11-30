@@ -106,7 +106,7 @@ def test_inner_layer_is_checked_like_the_flow(project: Project):
     inner = result["layers"]["orders.save"]
     assert inner["passed"] and inner["origins"] == {"validate": "filled", "write": "filled"}
     write = next(n for n in inner["nodes"] if n["id"] == "orders.save.write")
-    assert write["verdict"] == "tested"
+    assert write["verdict"] == "verified"
     assert write["rules"][0]["checked"] == 100  # the overridden run is skipped by the box's own rule
     save = next(n for n in result["nodes"] if n["id"] == "orders.save")
     assert save["inner"] == "orders.save" and any("inner layer (2 steps: 2 filled)" in x for x in save["notes"])

@@ -203,7 +203,7 @@ def test_check_without_a_build_and_secrets_are_refused(project: Project):
     (project.root / ".env.local").write_text("KEY=fake")
     state = project.finish_build()
     assert state.status == "failed" and ".env.local" in state.message
-    with pytest.raises(WorkspaceError, match="no checked build"):
+    with pytest.raises(WorkspaceError, match="no compiled build"):
         project.approve()
 
 
@@ -213,7 +213,7 @@ def test_files_changed_after_check_block_approval(project: Project):
     project.start_build("handoff")
     assert project.finish_build().status == "ready"
     (project.root / "src" / "extra.py").write_text("x = 1\n")
-    with pytest.raises(WorkspaceError, match="check again"):
+    with pytest.raises(WorkspaceError, match="compile again"):
         project.approve()
 
 

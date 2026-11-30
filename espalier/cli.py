@@ -1,4 +1,4 @@
-"""Command line: ``python -m espalier check``.
+"""Command line: ``python -m espalier compile`` (the behavior compiler, on one design).
 
 Runs a harness that drives the annotated code with generated cases, then checks
 annotation coverage, flow conformance and behavior rules, and writes a receipt.
@@ -22,14 +22,16 @@ from espalier.checks import check_conformance, check_coverage, check_replay, che
 from espalier.design import Design, load_design
 from espalier.layers import check_decisions, discover_layers, owned, parent_of, propagate_nondeterminism
 from espalier.receipt import (
-    Receipt, apply_decisions, build_receipt, render_html, render_json, render_markdown, roll_up,
+    Receipt, apply_decisions, apply_scenarios, build_receipt, render_html, render_json, render_markdown, roll_up,
 )
 from espalier.rules import Rule, take_registered
 
 
 def main(argv: list[str] | None = None) -> int:
     args = _parse_args(argv)
-    if args.command != "check":
+    if args.command == "scenarios":
+        return _run_scenarios(args)
+    if args.command not in ("compile", "check"):
         return 2
     args.out.mkdir(parents=True, exist_ok=True)
     for stale in ("receipt.md", "receipt.html", "receipt.json", "trace.jsonl", *[p.name for p in args.out.glob("layer-*.html")]):
@@ -65,6 +67,10 @@ def main(argv: list[str] | None = None) -> int:
             unexercised=unexercised_edges(d, conformance) if spans else [], harness_ran=bool(args.harness),
         )
     receipt = receipts[design.flow]
+    if args.scenarios and args.scenarios.exists():  # scenarios in the compiler: they run on every check
+        results = scenario_results([args.scenarios], args.steps, {d.flow: d for d in designs}, rules,
+                                   root=args.design.resolve().parent.parent)  # ids relative to the project, like on-demand runs
+        apply_scenarios(receipts, results)
     apply_decisions(receipts, check_decisions(design, layers, receipt.boundaries))
     for layer in sorted(layers, key=lambda x: x.flow.count("."), reverse=True):  # deepest first, so it rolls all the way up
         roll_up(receipts[parent_of(layer)], receipts[layer.flow], why_varies.get(layer.flow))
@@ -115,7 +121,7 @@ def _record(harness: ModuleType, cases: int, seed: int) -> tuple[Any, list[annot
 def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     parser = argparse.ArgumentParser(prog="espalier")
     sub = parser.add_subparsers(dest="command", required=True)
-    check = sub.add_parser("check", help="check code against a design and write a receipt")
+    check = sub.add_parser("compile", aliases=["check"], help="compile code against a design and write a receipt")
     check.add_argument("--design", type=Path, required=True, help="Mermaid flowchart (.mmd)")
     check.add_argument("--code", type=Path, required=True, help="root of the annotated code")
     check.add_argument("--rules", type=Path, help="Python file of @rule definitions")
@@ -123,9 +129,63 @@ def _parse_args(argv: list[str] | None) -> argparse.Namespace:
     check.add_argument("--cases", type=int, default=200)
     check.add_argument("--seed", type=int, default=1)
     check.add_argument("--out", type=Path, default=Path("esp-out"))
-    check.add_argument("--no-replay", action="store_true", help="skip re-running the seed to check determinism")
+    check.add_argument("--no-replay", action="store_true", help="skip re-running the seed to verify determinism")
     check.add_argument("-v", "--verbose", action="store_true", help="print the full receipt")
+    check.add_argument("--scenarios", type=Path, help="Gherkin scenarios that are part of the compiler (design/<flow>.feature)")
+    check.add_argument("--steps", type=Path, help="Python file of @given/@when/@then step definitions")
+    sc = sub.add_parser("scenarios", help="run Gherkin scenarios with recording on and write the results as JSON")
+    sc.add_argument("--designs", type=Path, required=True, help="the designs folder")
+    sc.add_argument("--file", type=Path, action="append", default=[], help="a .feature file (repeatable)")
+    sc.add_argument("--only", action="append", default=[], help="run only scenarios with this id (repeatable)")
+    sc.add_argument("--steps", type=Path)
+    sc.add_argument("--rules", type=Path)
+    sc.add_argument("--repeat", type=int, default=1, help="run each scenario this many times (to see if it is deterministic)")
+    sc.add_argument("--root", type=Path, default=Path("."), help="paths in the results are relative to this")
+    sc.add_argument("--out", type=Path, required=True)
     return parser.parse_args(argv)
+
+
+def all_designs(folder: Path) -> dict[str, Design]:
+    """Every flow in a designs folder, with its inner layers."""
+    out: dict[str, Design] = {}
+    for path in sorted(folder.glob("*.mmd")):
+        top = load_design(path)
+        out[top.flow] = top
+        out.update({layer.flow: layer for layer in discover_layers(top, path)})
+    return out
+
+
+def scenario_results(files: list[Path], steps_path: Path | None, designs: dict[str, Design], rules: list[Rule],
+                     only: list[str] | None = None, repeat: int = 1, root: Path | None = None) -> list[dict[str, Any]]:
+    from espalier.scenarios import parse_feature, run_scenario, take_steps
+    take_steps()
+    if steps_path and steps_path.exists():
+        _load_module(steps_path, "esp_steps")
+    steps = take_steps()
+    results = []
+    for file in files:
+        name = str(file.resolve().relative_to(root.resolve())) if root else str(file)
+        for scenario in parse_feature(file.read_text(), name):
+            if only and scenario.id not in only:
+                continue
+            runs = [run_scenario(scenario, steps, designs, rules) for _ in range(max(1, repeat))]
+            result = runs[0]
+            result["deterministic"] = len({r["signature"] for r in runs}) == 1
+            result["slowest_ms"] = max(r["ms"] for r in runs)
+            results.append(result)
+    return results
+
+
+def _run_scenarios(args: argparse.Namespace) -> int:
+    designs = all_designs(args.designs)
+    take_registered()
+    if args.rules and args.rules.exists():
+        _load_module(args.rules, "esp_rules")
+    rules = take_registered()
+    results = scenario_results(args.file, args.steps, designs, rules, args.only, args.repeat, args.root)
+    args.out.parent.mkdir(parents=True, exist_ok=True)
+    args.out.write_text(json.dumps(results, indent=2, default=str))
+    return 0 if all(r["status"] == "passed" for r in results) else 1
 
 
 def _load_module(path: Path, name: str) -> ModuleType:

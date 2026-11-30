@@ -6,7 +6,7 @@
 %% rule fence_codex: Codex is sandboxed to the project folder and gets the Espalier tools
 %% rule hand_off: hand-off never starts a process
 %% decision pick_agent: agents = claude, codex, handoff (stated)
-%% decision: fences = checked again after every run, whichever agent ran (stated)
+%% decision: fences = compiled again after every run, whichever agent ran (stated)
 flowchart LR
     write_contract[Write the agent contract] --> pick_agent{Which agent?}
     pick_agent -->|claude| fence_claude[Fence Claude Code: guard hook, stop hook, Espalier tools]

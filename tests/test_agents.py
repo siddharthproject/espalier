@@ -92,7 +92,7 @@ def test_mcp_server_speaks_json_rpc_and_never_records_stated(project: Project):
     done = _sos("mcp", "--root", str(project.root), stdin="\n".join(json.dumps(x) for x in lines) + "\n")
     replies = [json.loads(x) for x in done.stdout.splitlines()]
     assert [r["id"] for r in replies] == [1, 2, 3, 4, 5]  # the notification got no reply
-    assert {t["name"] for t in replies[1]["result"]["tools"]} >= {"esp_check", "esp_record_decision"}
+    assert {t["name"] for t in replies[1]["result"]["tools"]} >= {"esp_compile", "esp_record_decision"}
     assert "only the user states things, so it is filled" in replies[2]["result"]["content"][0]["text"]
     decision = project.draft("orders").decisions_for("save")[0]
     assert (decision.choice, decision.origin) == ("sqlite file", "filled")

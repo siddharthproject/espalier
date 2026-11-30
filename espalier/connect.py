@@ -1,10 +1,10 @@
 """Glue between running agents and a project: the hook and tool-server entry points, and `esp setup`.
 
-The checked logic lives in ``espalier.agents`` (designed in design/*.mmd). This module only
+The compiled, designed logic lives in ``espalier.agents`` (designed in design/*.mmd). This module only
 reads stdin, writes stdout or stderr, and sets exit codes, the way each harness expects:
 
 - ``python -m espalier guard``: Claude Code PreToolUse hook. Exit 2 blocks the call.
-- ``python -m espalier stop-check``: Claude Code Stop hook. Exit 2 sends the agent back to work.
+- ``python -m espalier stop-compile``: Claude Code Stop hook. Exit 2 sends the agent back to work.
 - ``python -m espalier mcp``: the esp tool server (MCP over stdio, one JSON message per line).
 """
 from __future__ import annotations
@@ -82,7 +82,7 @@ def run_guard(stage: str, root: Path, designs: str) -> int:
 
 
 def run_stop_check(stage: str, root: Path) -> int:
-    """Don't let the agent stop while its work fails: the check for a build, the design format for a plan."""
+    """Don't let the agent stop while its work doesn't compile (the code for a build, the designs for a plan)."""
     payload = _payload()
     if payload.get("stop_hook_active") and _attempts(payload, bump=False) >= MAX_STOP_ATTEMPTS:
         return 0
@@ -123,7 +123,7 @@ def connect(project: Project, agent: str) -> list[str]:
         for event, entry in (
             ("PreToolUse", {"matcher": "Write|Edit|MultiEdit|NotebookEdit|Bash", "hooks": [
                 {"type": "command", "command": f"{esp} guard --stage auto {where} --designs {shlex.quote(project.config['designs'])}"}]}),
-            ("Stop", {"hooks": [{"type": "command", "command": f"{esp} stop-check --stage auto {where}"}]}),
+            ("Stop", {"hooks": [{"type": "command", "command": f"{esp} stop-compile --stage auto {where}"}]}),
         ):
             kept = [e for e in hooks.get(event, []) if not any(n in json.dumps(e) for n in ("espalier", "semantic_os"))]
             hooks[event] = [*kept, entry]
@@ -177,7 +177,7 @@ def _resolve_stage(stage: str, project: Project) -> str:
 def main(argv: list[str]) -> int:
     parser = argparse.ArgumentParser(prog="python -m espalier")
     sub = parser.add_subparsers(dest="command", required=True)
-    for name in ("guard", "stop-check", "mcp"):
+    for name in ("guard", "stop-compile", "stop-check", "mcp"):
         p = sub.add_parser(name)
         p.add_argument("--root", default=".")
         if name != "mcp":
@@ -188,7 +188,7 @@ def main(argv: list[str]) -> int:
     root = Path(args.root).resolve()
     if args.command == "guard":
         return run_guard(args.stage, root, args.designs)
-    if args.command == "stop-check":
+    if args.command in ("stop-compile", "stop-check"):  # stop-check: hooks installed before the rename
         stage = _resolve_stage(args.stage, Project(root))
         return 0 if stage == "idle" else run_stop_check(stage, root)
     serve_mcp(root)

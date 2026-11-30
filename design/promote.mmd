@@ -1,0 +1,11 @@
+%% flow: promote
+%% rule: never moves a test that needs real services into the compiler
+%% rule: never moves a test that runs through more than one flow
+%% rule: never moves a test that has not passed, or that gave different results on two runs
+%% rule: never moves a test slower than the compiler's budget of 2 seconds
+%% rule move: the scenario lands in its flow's feature file with the same steps, and leaves its old place
+%% rule refuse: a refusal names every reason at once
+flowchart LR
+    assess[Look at how the test ran] --> fits{Small enough for the compiler?}
+    fits -->|yes| move[Move it into the flow's feature file]
+    fits -->|no| refuse[Keep it on demand, saying why]

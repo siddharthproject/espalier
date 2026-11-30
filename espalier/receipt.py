@@ -1,4 +1,4 @@
-"""Turn check results into a receipt: per-step verdicts, drawn on the user's own diagram.
+"""Turn the compiler's results into a receipt: per-step verdicts, drawn on the user's own diagram.
 
 A receipt must never pass on nothing. A step that never ran, a rule that never applied, an
 arrow no run took, or a decision that doesn't say which way it went all fail. Weaker evidence
@@ -22,16 +22,16 @@ from espalier.design import Design
 
 # Verdicts, strongest evidence first.
 FAILED = "failed"
-TESTED = "tested"  # ran, and every rule on it held on the runs it applied to
-UNCHECKED = "unchecked"  # ran in the right order, but no rule says what it must do
+TESTED = "verified"  # ran, and every rule on it held on the runs it applied to
+UNCHECKED = "no rule"  # ran in the right order, but no rule says what it must do
 NOT_RUN = "not run"
 NOT_ANNOTATED = "not annotated"  # in the design, no code says it implements it
 UNDECLARED = "undeclared"  # in the code or the runs, not in the design
 
 MEANING = {
     TESTED: "ran, and its rules held on every run they applied to",
-    UNCHECKED: "ran in the right order, but no rule checks what it did",
-    FAILED: "a rule broke, the flow was wrong, or a check found a problem",
+    UNCHECKED: "ran in the right order, but no rule says what it must do",
+    FAILED: "a rule broke, the flow was wrong, or the compiler found a problem",
     NOT_RUN: "no generated case reached it, so there is no evidence about it",
     NOT_ANNOTATED: "no code is marked as implementing this step",
     UNDECLARED: "code runs as a step that is not in the design",
@@ -76,6 +76,7 @@ class Receipt:
     unexercised: list[tuple[str, str]] = field(default_factory=list)
     harness_ran: bool = False
     inner: list[Receipt] = field(default_factory=list)  # receipts of the inner layers of this design's boxes
+    scenarios: list[dict[str, Any]] = field(default_factory=list)  # scenarios in the compiler, and how they ran
 
     def inner_steps(self) -> list[NodeReport]:
         out: list[NodeReport] = []
@@ -102,18 +103,18 @@ class Receipt:
                 text = first.problems[0]
                 lead = f" · {name}: {text if len(text) <= 140 else text[:137] + '…'}"
             more = f" (+{count - 1} more)" if count > 1 else ""
-            return f"FAIL{lead}{more}"
+            return f"DOESN'T COMPILE{lead}{more}"
         tested = sum(n.verdict == TESTED for n in steps)
         unchecked = sum(n.verdict == UNCHECKED for n in steps)
         warn = sum(bool(n.warnings) for n in self.nodes)
-        text = f"PASS · {tested} of {len(steps)} steps checked by rules"
+        text = f"COMPILES · {tested} of {len(steps)} steps verified by rules"
         if unchecked:
-            text += f", {unchecked} ran unchecked"
+            text += f", {unchecked} ran with no rule"
         inner = self.inner_steps()
         if inner:
             layers = len(self.inner) + sum(len(r.inner) for r in self.inner)
             text += (f" · inside {layers} box{'es' if layers > 1 else ''}: "
-                     f"{sum(n.verdict == TESTED for n in inner)} of {len(inner)} inner steps checked by rules")
+                     f"{sum(n.verdict == TESTED for n in inner)} of {len(inner)} inner steps verified by rules")
         if warn:
             text += f" · {warn} with warnings"
         return text
@@ -161,11 +162,11 @@ def build_receipt(
         arrow = f"the '{label}' arrow from '{design.label(a)}'" if label else f"the arrow from '{design.label(a)}'"
         target.problems.append(f"{arrow} was never taken: no generated case reached this path. Extend the harness.")
     if harness_ran and conformance.flow_runs == 0 and design.is_layer:
-        root.problems.append("this box never ran, so nothing in its inner layer was checked")
+        root.problems.append("this box never ran, so nothing in its inner layer was verified")
     elif harness_ran and conformance.flow_runs == 0:
-        root.problems.append("the harness ran but never called the flow's entry point, so nothing was checked")
+        root.problems.append("the harness ran but never called the flow's entry point, so nothing was verified")
     if not harness_ran:
-        root.problems.append("no harness, so nothing ran: only the static checks were done")
+        root.problems.append("no harness, so nothing ran: only the static part of the compiler ran")
 
     for n in nodes:
         _verdict(n, design, conformance, harness_ran)
@@ -270,7 +271,7 @@ def _node(design: Design, node_id: str, undeclared: bool, coverage: Coverage, co
             f"is a decision but never says which arrow it took ({unreported} runs), so routing is unchecked. "
             f"Call choose(...) with one of: {', '.join(repr(l) for l in labels)}."
         )
-    report.problems += [f"rule not implemented yet: “{t}” (no @rule checks it)" for t in report.rules_not_implemented]
+    report.problems += [f"rule not implemented yet: “{t}” (no @rule definition for it)" for t in report.rules_not_implemented]
     for r in report.rules:
         stats = _rule_stats(r)
         if r.failed:
@@ -387,17 +388,21 @@ def render_markdown(receipt: Receipt) -> str:
             out += [f"- ⚠ {w}" for w in n.warnings]
             out += [f"- ℹ {x}" for x in n.notes]
             out.append("")
+    if receipt.scenarios:
+        out += ["", "## Scenarios in the compiler", ""] + [
+            f"- {'✓' if r['status'] == 'passed' else '✗'} {r['name']} ({r['status']}{': ' + r['message'] if r['message'] else ''})"
+            for r in receipt.scenarios]
     out += ["", "## Coverage of the design", ""] + coverage_lines(receipt)
     out += ["", "## What this receipt does not cover", ""] + [f"- {line}" for line in LIMITS]
     return "\n".join(out) + "\n"
 
 
 LIMITS = [
-    "Only what a rule states is checked. An *unchecked* step ran in the right order, but nothing checked what it did.",
+    "The compiler verifies only what a rule states. A step with *no rule* ran in the right order, but nothing says what it must do.",
     "Runs come from generated cases with fake external services, not production traffic.",
-    "*Tested* means no counterexample was found in these runs. It is evidence, not proof: a case the harness "
-    "never generates is never checked.",
-    "The static checks cover calls they can resolve by name; anything listed as unresolved is unchecked.",
+    "*Verified* means no counterexample was found in these runs. It is evidence, not proof: a case the harness "
+    "never generates is never covered.",
+    "The static part of the compiler follows calls it can resolve by name; anything listed as unresolved is not covered.",
 ]
 
 
@@ -410,7 +415,7 @@ def coverage_lines(receipt: Receipt) -> list[str]:
                    f"{len(b.of_kind('nondeterminism'))} nondeterministic calls outside a marked step.")
         unresolved = b.of_kind("unresolved")
         if unresolved:
-            out.append(f"- **Calls the static check could not follow** ({len(unresolved)}); what they do is unchecked:")
+            out.append(f"- **Calls the compiler could not follow** ({len(unresolved)}); what they do is not covered:")
             out += [f"  - `{f.call}` at {f.location}" for f in unresolved[:6]]
             if len(unresolved) > 6:
                 out.append(f"  - … {len(unresolved) - 6} more")
@@ -441,6 +446,26 @@ def _evidence(n: NodeReport) -> str:
     return "<br>".join(f"{'✗' if r.failed else '✓'} {r.rule.description} ({_rule_stats(r)})" for r in n.rules)
 
 
+def apply_scenarios(receipts: dict[str, Receipt], results: list[dict[str, Any]]) -> None:
+    """Scenarios in the compiler: each one counts against the box it is about (its @box tag, else the
+    first box of the flow it ran through). A scenario that doesn't pass fails that box, so the build fails."""
+    flow_receipt = next(r for r in receipts.values() if not r.design.is_layer)
+    flow_receipt.scenarios = results
+    for result in results:
+        target = None
+        for tag in result.get("tags", []):
+            if tag.startswith("box:"):
+                ref = tag.split(":", 1)[1]
+                for r in receipts.values():
+                    target = next((n for n in r.nodes if n.node_id in (ref, f"{r.design.flow}.{ref}")), None) or target
+        target = target or next(n for n in flow_receipt.nodes if n.node_id == flow_receipt.design.flow)
+        if result["status"] == "passed":
+            target.notes.append(f"scenario “{result['name']}” passed")
+        else:
+            target.problems.append(f"scenario “{result['name']}” {result['status']}: {result['message']}")
+            target.verdict = FAILED
+
+
 def render_json(receipt: Receipt) -> dict[str, Any]:
     """A machine-readable summary: each step's verdict and every problem as one line."""
     counts: dict[str, int] = {}
@@ -458,6 +483,7 @@ def render_json(receipt: Receipt) -> dict[str, Any]:
         "problems": [f"{_name(receipt, n)}: {p}" for n in receipt.nodes for p in n.problems],
         "warnings": [f"{_name(receipt, n)}: {w}" for n in receipt.nodes for w in n.warnings],
         "unexercised": [[a, b] for a, b in receipt.unexercised],
+        "scenarios": [{k: r[k] for k in ("id", "name", "status", "message", "touched", "ms")} for r in receipt.scenarios],
         "coverage": coverage_lines(receipt),
         "replay": None if receipt.replay is None else {
             "compared": receipt.replay.runs_compared, "not_compared": receipt.replay.not_compared,

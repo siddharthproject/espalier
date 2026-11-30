@@ -116,7 +116,7 @@ def deny(event: Event, where: Target, why: str, designs: str) -> Verdict:
     what = f"{event.tool} on {where.path}" if where.path else event.tool
     instead = {
         "plan": f"While planning, write inner layers under {designs}/<flow>/ and decisions only.",
-        "build": f"While building, change code and checks; leave {designs}/*.mmd to the user and say in your "
+        "build": f"While building, change code, rule definitions and tests; leave {designs}/*.mmd to the user and say in your "
                  "final message if the design looks wrong.",
     }.get(event.stage, "")
     return Verdict(allow=False, reason=f"Espalier blocked {what}: {why}. {instead}".strip(),

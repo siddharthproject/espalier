@@ -387,3 +387,140 @@ def refusal(ctx):
     if view.text:
         return f"a refusal carried {len(view.text)} characters of the file"
     return None if view.error and ": " in view.error and len(view.error) > 30 else f"no reason given: {view.error!r}"
+
+
+# --- promote ---------------------------------------------------------------------------------
+
+def _would_refuse(result):
+    return [why for why, bad in (
+        ("real", any(t in ("real", "integration", "staging", "e2e") for t in result.get("tags", []))),
+        ("flows", len(result.get("flows") or []) != 1),
+        ("status", result.get("status") != "passed"),
+        ("deterministic", not result.get("deterministic")),
+        ("slow", float(result.get("slowest_ms", 0)) > 2000),
+    ) if bad]
+
+
+def _moved(ctx):
+    return not ctx.failed and ctx.output.moved
+
+
+@rule("promote", "never moves a test that needs real services into the compiler")
+def no_real(ctx):
+    if "real" not in _would_refuse(ctx.inputs["result"]):
+        return NOT_APPLICABLE
+    return "moved a test that needs real services" if _moved(ctx) else None
+
+
+@rule("promote", "never moves a test that runs through more than one flow")
+def one_flow(ctx):
+    if "flows" not in _would_refuse(ctx.inputs["result"]):
+        return NOT_APPLICABLE
+    return f"moved a test that ran through {ctx.inputs['result'].get('flows')}" if _moved(ctx) else None
+
+
+@rule("promote", "never moves a test that has not passed, or that gave different results on two runs")
+def passed_twice(ctx):
+    bad = {"status", "deterministic"} & set(_would_refuse(ctx.inputs["result"]))
+    if not bad:
+        return NOT_APPLICABLE
+    return f"moved a test that is not passing reliably ({', '.join(sorted(bad))})" if _moved(ctx) else None
+
+
+@rule("promote", "never moves a test slower than the compiler's budget of 2 seconds")
+def budget(ctx):
+    if "slow" not in _would_refuse(ctx.inputs["result"]):
+        return NOT_APPLICABLE
+    return f"moved a test that took {ctx.inputs['result']['slowest_ms']} ms" if _moved(ctx) else None
+
+
+@rule("promote.move", "the scenario lands in its flow's feature file with the same steps, and leaves its old place")
+def lands_unchanged(ctx):
+    from espalier.scenarios import parse_feature
+    if ctx.failed:
+        return f"moving failed: {ctx.span.error}"
+    root, flow = Path(ctx.inputs["root"]), ctx.inputs["flow"]
+    file, name = ctx.inputs["scenario_id"].split("::", 1)
+    before = next(v for k, v in ctx.world.promoted.items() if k.startswith(ctx.inputs["scenario_id"] + "@") and v[0] == str(root))
+    dest = root / "design" / f"{flow}.feature"
+    if not dest.exists():
+        return f"{dest} was not written"
+    landed = [s for s in parse_feature(dest.read_text()) if s.name == name]
+    if len(landed) != 1:
+        return f"“{name}” appears {len(landed)} times in {dest.name}"
+    if [(s.keyword, s.text) for s in landed[0].steps] != before[1] or landed[0].tags != before[2]:
+        return f"“{name}” changed on the way: {[(s.keyword, s.text) for s in landed[0].steps]} vs {before[1]}"
+    source = root / file
+    if source.exists() and any(s.name == name for s in parse_feature(source.read_text())):
+        return f"“{name}” is still in {file}"
+    if (root / "design" / f"{flow}.feature").read_text().count("Scenario: already here") > 1:
+        return "an existing compiler scenario was duplicated"
+    return None
+
+
+@rule("promote.refuse", "a refusal names every reason at once")
+def every_reason(ctx):
+    if ctx.failed:
+        return "refusing failed"
+    reasons = ctx.inputs["found"].reasons
+    message = ctx.output.message
+    if ctx.output.moved:
+        return "a refusal reported a move"
+    missing = [r for r in reasons if r not in message]
+    return None if reasons and not missing else f"the refusal left out: {missing or 'any reason'}"
+
+
+# --- browse ----------------------------------------------------------------------------------
+
+def _home(ctx):
+    return os.path.realpath(ctx.inputs["home"])
+
+
+def _listed(ctx):
+    return [] if ctx.failed else [ctx.output.path, *[f.path for f in ctx.output.folders]]
+
+
+@rule("browse", "only lists folders inside your home folder")
+def browse_inside_home(ctx):
+    if ctx.failed:
+        return f"browsing failed: {ctx.span.error}"
+    home = _home(ctx)
+    outside = [p for p in _listed(ctx) if not (os.path.realpath(p) == home or os.path.realpath(p).startswith(home + os.sep))]
+    return None if not outside else f"listed folders outside home: {outside[:3]}"
+
+
+@rule("browse", "never lists files, only folders")
+def browse_no_files(ctx):
+    if ctx.failed:
+        return NOT_APPLICABLE
+    files = [f.path for f in ctx.output.folders if not os.path.isdir(f.path)]
+    return None if not files else f"listed files: {files[:3]}"
+
+
+@rule("browse", "never lists hidden folders")
+def browse_no_hidden(ctx):
+    if ctx.failed:
+        return NOT_APPLICABLE
+    hidden = [f.name for f in ctx.output.folders if f.name.startswith(".")]
+    return None if not hidden else f"listed hidden folders: {hidden}"
+
+
+@rule("browse", "marks a folder as a project only when it has espalier.json, or the older semantic-os.json")
+def browse_marks_projects(ctx):
+    if ctx.failed:
+        return NOT_APPLICABLE
+    def is_project(p):
+        return os.path.isfile(os.path.join(p, "espalier.json")) or os.path.isfile(os.path.join(p, "semantic-os.json"))
+    wrong = [f.name for f in ctx.output.folders if f.project != is_project(f.path)]
+    if ctx.output.project != is_project(ctx.output.path):
+        wrong.append("(the folder itself)")
+    return None if not wrong else f"marked wrongly: {wrong}"
+
+
+@rule("browse.refuse", "a refusal starts you back at your home folder and says why")
+def browse_refusal(ctx):
+    if ctx.failed:
+        return "refusing failed"
+    if os.path.realpath(ctx.output.path) != _home(ctx):
+        return f"a refusal listed {ctx.output.path}, not home"
+    return None if "not a folder inside your home folder" in ctx.output.message else f"no reason: {ctx.output.message!r}"
