@@ -6,6 +6,9 @@ comes from where there is one.
 ## 2026-12-01 · Design and build with your agent, held to the design
 
 ### Added
+- **Box positions are saved in a hidden file.** Where you drag a box (studio-only information) is kept in
+  `.espalier/studio.json`: hidden, gitignored, never part of a version and never in your Mermaid. It now travels with the
+  project folder instead of living in one browser.
 - **Everyone lands on the simple screen.** A browser that had once switched to all panels stayed there (the preference is per
   address, so `localhost` and `127.0.0.1` each remember their own). The preference has a new key, so the simple screen is the
   start again; "Show all panels" in the project menu still gets the full view, and "Back to the simple screen" returns.

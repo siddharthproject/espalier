@@ -160,6 +160,9 @@ class _Handler(BaseHTTPRequestHandler):
                 _P._agent_cache = None
                 self._json({"connected": credentials.connected()})
                 return
+            if parts[:2] == ["api", "studio-layout"]:  # box positions: studio-only, kept in .espalier/studio.json
+                self._json({"studio": self.app.project.set_layout(str(body["flow"]), body.get("layout") or {})})
+                return
             if parts[:2] == ["api", "design-changes"]:  # during a build: ask before the agent changes the design, or auto-accept
                 if body.get("mode") in ("ask", "auto"):
                     self.app.project.set_config(design_changes=body["mode"])

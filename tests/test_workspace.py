@@ -312,3 +312,12 @@ def test_check_helpers_and_the_generated_brief_are_not_flagged_as_other_files(pr
     (project.root / "notes" / "ideas.md").write_text("mine\n")
     review = project._review(project._changed_files(), [])
     assert review["other_files"] == ["notes/ideas.md"]
+
+
+def test_box_positions_are_studio_only_and_never_committed(project: Project):
+    _design_orders(project)
+    project.set_layout("orders", {"save": [12.5, -3], "bad": "x"})
+    assert project.studio_data()["layout"]["orders"] == {"save": [12.5, -3.0]}
+    assert project.snapshot()["studio"]["layout"]["orders"]["save"] == [12.5, -3.0]
+    assert not any(f.startswith(".espalier") for f in project._changed_files())  # hidden state, not part of a version
+    assert "studio" not in (project.design_path("orders").read_text())

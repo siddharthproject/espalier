@@ -1118,7 +1118,8 @@ function selectSimple(d, id){
 
 // ---- visual editing: move boxes, draw / reconnect / delete lines ------------------------------
 const nodeId = el => { const n = el && el.closest && el.closest(".node"); const m = n && n.id.match(/flowchart-(.+)-\d+$/); return m ? m[1] : null; };
-const layoutKey = d => `layout:${S.root}:${d.name}`;
+const layoutOf = d => ({...(((S.studio||{}).layout||{})[d.name] || {})});  // box positions live in .espalier/studio.json
+const saveLayout = (d, off) => { (S.studio ||= {}).layout = {...(S.studio.layout||{}), [d.name]: off}; api("/api/studio-layout", {flow:d.name, layout:off}).catch(()=>{}); };
 function svgBits(host){
   const svg = host.querySelector("svg"); if(!svg) return null;
   const nodes = {}; svg.querySelectorAll(".node").forEach(n=>{ const id = nodeId(n); if(!id) return; const m = (n.getAttribute("transform")||"").match(/translate\(([-\d.]+),\s*([-\d.]+)\)/);
@@ -1138,7 +1139,7 @@ function reroute(B, only){
 }
 function moveNode(B, id, x, y){ const n = B.nodes[id]; n.x = x; n.y = y; n.el.setAttribute("transform", `translate(${x},${y})`); reroute(B, new Set([id])); }
 function applyLayout(d, host){  // positions the person chose (kept in this browser), applied on top of the automatic layout
-  let off; try{ off = store.get(layoutKey(d), {}); }catch(e){ off = {}; } const B = svgBits(host); if(!B) return; const moved = new Set();
+  const off = layoutOf(d), B = svgBits(host); if(!B) return; const moved = new Set();
   for(const [id,[dx,dy]] of Object.entries(off||{})){ const n = B.nodes[id]; if(n && (dx||dy)){ n.x += dx; n.y += dy; n.base = [n.x-dx, n.y-dy]; n.el.setAttribute("transform", `translate(${n.x},${n.y})`); moved.add(id); } }
   if(moved.size) reroute(B, moved);
 }
@@ -1147,7 +1148,7 @@ function wireEdit(d, content){
   const add = dec => { const v = prompt(dec ? "The question this decision asks (e.g. Ontology valid?)" : "Name of the new step"); if(v && v.trim()) ed({op:"add_step", label:v.trim(), after:simpleSel||"", decision:dec, ...(simpleSel?{}:{insert:false})}, "Added"); };
   if($("addbox")) $("addbox").onclick = ()=>add(false); if($("adddec")) $("adddec").onclick = ()=>add(true);
   const B = svgBits(content); if(!B) return; const svg = B.svg, NS = "http://www.w3.org/2000/svg";
-  let off; try{ off = store.get(layoutKey(d), {}) || {}; }catch(e){ off = {}; }
+  const off = layoutOf(d);
   const base = {}; for(const [id,n] of Object.entries(B.nodes)){ const o = off[id]||[0,0]; base[id] = [n.x-o[0], n.y-o[1]]; }
   const pt = e => { const p = svg.createSVGPoint(); p.x = e.clientX; p.y = e.clientY; return p.matrixTransform(svg.getScreenCTM().inverse()); };
   let selEdge = null; const del = [];
@@ -1177,7 +1178,7 @@ function wireEdit(d, content){
     n.el.onmousedown = e=>{ if(e.button) return; e.preventDefault(); const start = pt(e), x0 = n.x, y0 = n.y; let moved = false;
       const mv = ev=>{ const p = pt(ev); if(!moved && Math.hypot(p.x-start.x, p.y-start.y) < 4) return; if(!moved){ moved = true; clearHandles(); } moveNode(B, id, x0+p.x-start.x, y0+p.y-start.y); };
       const up = ()=>{ document.removeEventListener("mousemove", mv); document.removeEventListener("mouseup", up);
-        if(moved){ off[id] = [n.x-base[id][0], n.y-base[id][1]]; try{ store.set(layoutKey(d), off); }catch(err){} selectSimple(d, id); showNodeHandle(id); } };
+        if(moved){ off[id] = [n.x-base[id][0], n.y-base[id][1]]; saveLayout(d, off); selectSimple(d, id); showNodeHandle(id); } };
       document.addEventListener("mousemove", mv); document.addEventListener("mouseup", up); };
     n.el.addEventListener("click", ()=>{ selectSimple(d, id); showNodeHandle(id); }); }
   if(simpleSel && B.nodes[simpleSel]) showNodeHandle(simpleSel);
@@ -1186,7 +1187,7 @@ function wireEdit(d, content){
   B.sync = ()=>{ for(const e of B.edges) if(e.hit) e.hit.setAttribute("d", e.path.getAttribute("d")); }; B.sync();
   svg.addEventListener("click", ev=>{ if(ev.target===svg || !ev.target.closest(".node, .edgehit, .edh")){ clearHandles(); selEdge = null; simpleSel = null; svg.querySelectorAll(".node.sel").forEach(x=>x.classList.remove("sel")); selectSimple(d, null); } });
   window.__edDelete = ()=>{ if(selEdge) return ed({op:"disconnect", from:selEdge.from, to:selEdge.to}, "Line deleted — ⌘Z undoes"), true;
-    if(simpleSel && B.nodes[simpleSel]){ const id = simpleSel; simpleSel = null; delete off[id]; try{ store.set(layoutKey(d), off); }catch(err){} return ed({op:"remove_step", step:id}, "Step deleted — ⌘Z undoes"), true; } return false; };
+    if(simpleSel && B.nodes[simpleSel]){ const id = simpleSel; simpleSel = null; delete off[id]; saveLayout(d, off); return ed({op:"remove_step", step:id}, "Step deleted — ⌘Z undoes"), true; } return false; };
 }
 document.addEventListener("keydown", e=>{ if((e.key==="Delete"||e.key==="Backspace") && simple && simpleEdit && window.__edDelete && !(e.target.closest && e.target.closest("input,textarea,select,.xterm,[contenteditable]"))){ if(window.__edDelete()) e.preventDefault(); } });
 function stepsOfText(text){ const ids = new Set(); for(const line of (text||"").split("\n")){ if(line.trim().startsWith("%%")) continue;

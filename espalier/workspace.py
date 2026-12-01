@@ -834,6 +834,26 @@ class Project:
 
     # --- design changes during a build: the agent hits a wall, asks (or, if allowed, just does it) ---
 
+    # --- studio-only information (box positions): a hidden file, never committed, never part of the design ---
+
+    def _studio_file(self) -> Path:
+        return self.state / "studio.json"
+
+    def studio_data(self) -> dict[str, Any]:
+        try:
+            return json.loads(self._studio_file().read_text())
+        except (OSError, ValueError):
+            return {}
+
+    def set_layout(self, flow: str, layout: dict[str, Any]) -> dict[str, Any]:
+        """Where the person put each box of ``flow`` in the studio ({step: [dx, dy]}). Only the studio reads this."""
+        clean = {str(k): [float(v[0]), float(v[1])] for k, v in layout.items() if isinstance(v, (list, tuple)) and len(v) == 2}
+        data = self.studio_data()
+        data.setdefault("layout", {})[flow] = clean
+        self._studio_file().parent.mkdir(parents=True, exist_ok=True)
+        self._studio_file().write_text(json.dumps(data, indent=2))
+        return data
+
     def design_change_mode(self) -> str:
         return "auto" if self.config.get("design_changes") == "auto" else "ask"
 
@@ -1912,6 +1932,7 @@ class Project:
             "tests": self._safe(self.tests, []), "builtin_steps": BUILTIN_PHRASES,
             "lifecycle": self._safe(self.lifecycle, None), "agent_status": self.agent_status(),
             "design_problems": self._safe(self.design_format_problems, []),
+            "studio": self.studio_data(),
             "unsaved": bool(self._safe(self._changed_files, [])),  # something differs from the last saved version
             "design_changes": {"mode": self.design_change_mode(), "request": self.design_request()},
             "talked": (self.state / "chat" / "design-prompt.md").exists(),  # a conversation was started here before
