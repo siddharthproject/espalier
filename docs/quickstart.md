@@ -1,8 +1,8 @@
 # Quick start
 
-Espalier lets you program one level up from code: you describe the **design and behavior**, a coding agent writes the
-code, and the **behavior compiler** gives a deterministic verdict on whether the code does what you designed. The same
-code and design always give the same answer.
+Espalier lets you program one level up from code. You write the **design and behavior** (flows, rules and examples),
+a coding agent writes the code, and the **design and behavior compiler** takes those artifacts as the source and gives a
+deterministic verdict on whether the code compiles against them. The same code and artifacts always give the same answer.
 
 ## 1. Open the studio
 

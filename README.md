@@ -4,15 +4,16 @@
 
 Programming has moved up a level before. We went from machine code to high-level languages, and a compiler made
 sure the high-level program behaved exactly as written once it ran as machine code. Espalier is the next level up:
-**you program in design and behavior**, and a **behavior compiler** checks that the code, whoever or whatever wrote it,
-does what you designed.
+**you program in design and behavior.** Your development artifacts are the design (flows of steps and their rules) and the
+behavior (examples of how it must act). A **design and behavior compiler** takes those artifacts as the source and makes
+sure the code, whoever or whatever wrote it, compiles against them.
 
-1. **Design.** Describe what the program does as flows of steps and the rules each step must keep, plus examples of
-   how it should behave. That is the source of your program. Any step can have a design of its own, a layer down.
-2. **Code.** A coding agent such as Claude Code or Codex writes the code, or you do. The design is what it has to meet.
-3. **Compile.** The compiler runs the code against your design and gives a **deterministic verdict**: the same code and
-   design always give the same answer. If the code doesn't behave as designed, it doesn't compile. What compiles can be
-   saved as a version you can roll back to.
+1. **Design and behavior.** Describe what the program does as flows of steps and the rules each step must keep, plus
+   examples of how it should behave. That is the source of your program. Any step can have a design of its own, a layer down.
+2. **Code.** A coding agent such as Claude Code or Codex writes the code, or you do. The design and behavior are what it has to meet.
+3. **Compile.** The compiler runs the code against your design and behavior and gives a **deterministic verdict**: the same
+   code and artifacts always give the same answer. If the code doesn't do what you designed, it doesn't compile. What
+   compiles can be saved as a version you can roll back to.
 
 ```bash
 esp studio            # open the studio: design, build with your agent, compile
