@@ -6,6 +6,9 @@ comes from where there is one.
 ## 2026-12-01 · Design and build with your agent, held to the design
 
 ### Added
+- **Everyone lands on the simple screen.** A browser that had once switched to all panels stayed there (the preference is per
+  address, so `localhost` and `127.0.0.1` each remember their own). The preference has a new key, so the simple screen is the
+  start again; "Show all panels" in the project menu still gets the full view, and "Back to the simple screen" returns.
 - **Colours by stage.** Draft steps are blue (dashed until code exists, solid once the agent has built them). After a
   compile each step is green (it compiles) or red (it doesn't). A green step that compiled with a warning, or with no rule
   saying what it must do, gets a yellow triangle in its corner (hover for the warning). The strip above the diagram counts

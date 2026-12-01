@@ -1083,7 +1083,7 @@ async function pollTerminal(id){
   }
 }
 // ---- the simple screen: the design on top, your agent below, one Build button -----------------
-let simple = store.get("simple", true), simpleView = store.get("simpleView", "changes"), simpleArt = store.get("simpleArt", "flow"), termFg = "", termStarting = false;
+let simple = store.get("simple2", true), simpleView = store.get("simpleView", "changes"), simpleArt = store.get("simpleArt", "flow"), termFg = "", termStarting = false;
 document.body.classList.toggle("simple", simple);
 const flowD = ()=> (S && S.flows[0]) || null;
 let simpleAt = null, simpleSel = null, simpleRoot = null, simpleEdit = false;
@@ -1431,7 +1431,7 @@ function renderProjMenu(){
     ${S.welcome?"":`<hr><div data-m="close">✕ Close project</div>`}`;
   m.querySelectorAll("[data-m]").forEach(d=>d.onclick=()=>{ m.classList.remove("on"); const k = d.dataset.m;
     if(k==="welcome"){ if(!S.welcome) openTab({kind:"welcome", name:"welcome"}); } else if(k==="close") closeProject();
-    else if(k==="classic"||k==="simple"){ simple = k==="simple"; store.set("simple", simple); document.body.classList.toggle("simple", simple); lastState=""; load(true); }
+    else if(k==="classic"||k==="simple"){ simple = k==="simple"; store.set("simple2", simple); document.body.classList.toggle("simple", simple); lastState=""; load(true); }
     else if(k==="connect") openConnect(); else if(k==="terminal") openTerminal(); else openDialog(k); });
   m.querySelectorAll("[data-r]").forEach(d=>d.onclick=()=>{ m.classList.remove("on"); projectAction("open", {path:d.dataset.r}); });
 }
