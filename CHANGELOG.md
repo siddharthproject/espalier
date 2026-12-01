@@ -6,6 +6,10 @@ comes from where there is one.
 ## 2026-12-01 · Design and build with your agent, held to the design
 
 ### Fixed
+- **More compiler hardening.** A harness that raises or calls `sys.exit()` is reported in plain words with the file and line, not a traceback. A
+  `%% check` expression that multiplies by a number above 10,000, is enormous, or takes over 2 seconds is refused or stopped instead of eating memory
+  or hanging. A replay that runs over 10 minutes is stopped with a message. Object addresses (`0x7f…`) in failure text no longer make two identical
+  compiles produce different receipts.
 - **Builders no longer have to learn the scenario API from another project.** The build brief now explains scenarios and the step definitions
   file; `esp scaffold` writes a starter `checks/steps.py` with one stub per Given/When/Then line nothing covers (it won't touch lines already
   defined); quoted step values may hold escaped quotes and `\n`; and scaffold no longer writes a broken rules file when a rule's text contains

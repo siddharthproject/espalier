@@ -41,11 +41,18 @@ def parse(text: str) -> ast.Expression:
         tree = ast.parse(text.strip(), mode="eval")
     except SyntaxError as exc:
         raise ExpressionError(f"`{text}` is not an expression ({exc.msg})") from None
-    for n in ast.walk(tree):
+    nodes = list(ast.walk(tree))
+    if len(nodes) > 2000:
+        raise ExpressionError("this expression is far too large for a check; split it into several checks")
+    for n in nodes:
         if not isinstance(n, _ALLOWED):
             raise ExpressionError(f"`{text}` uses {type(n).__name__}, which a check can't (checks only read and compare)")
         if isinstance(n, ast.Attribute) and n.attr.startswith("_"):
             raise ExpressionError(f"`{text}` reads `{n.attr}`; checks can't read private or dunder attributes")
+        if isinstance(n, ast.BinOp) and isinstance(n.op, ast.Mult) and any(
+                isinstance(side, ast.Constant) and isinstance(side.value, (int, float)) and abs(side.value) > 10_000
+                for side in (n.left, n.right)):
+            raise ExpressionError(f"`{text}` multiplies by a number above 10,000; a check only reads and compares, so that can't be what it means")
         if isinstance(n, ast.Call) and not (isinstance(n.func, ast.Name) and n.func.id in SAFE_CALLS):
             raise ExpressionError(f"`{text}` calls `{ast.unparse(n.func)}`; checks may only call {', '.join(sorted(SAFE_CALLS))}")
     return tree

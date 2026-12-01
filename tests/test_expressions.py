@@ -93,3 +93,13 @@ def _project(root: Path, harness_values: str, code: str = CODE) -> None:
     (root / "checks").mkdir(exist_ok=True)
     (root / "checks" / "harness.py").write_text(
         f"def run(cases, seed):\n    from src.shop import run as flow\n    for n in {harness_values}:\n        flow(n)\n")
+
+
+def test_a_check_cannot_multiply_by_a_huge_number_or_be_enormous():
+    import pytest
+    from espalier.expressions import ExpressionError, parse
+    with pytest.raises(ExpressionError, match="10,000"):
+        parse("len(output * 100000000000) > 0")
+    with pytest.raises(ExpressionError, match="too large"):
+        parse(" and ".join(["output == 1"] * 3000))
+    parse("len(output) * 2 > 0")  # ordinary arithmetic still works

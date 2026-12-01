@@ -135,6 +135,31 @@ def outside_rule(node_id: str, text: str, spans: list) -> "Rule":
     return Rule(node_id=node_id, description=text, fn=between)
 
 
+class _Slow(Exception):
+    pass
+
+
+class _time_limit:  # noqa: N801
+    """Stop an expression that runs too long (a check should read and compare, never compute for seconds)."""
+
+    def __init__(self, seconds: float) -> None:
+        self.seconds = seconds
+
+    def __enter__(self) -> None:
+        import signal
+        import threading
+        self._armed = threading.current_thread() is threading.main_thread() and hasattr(signal, "setitimer")
+        if self._armed:
+            self._old = signal.signal(signal.SIGALRM, lambda *_: (_ for _ in ()).throw(_Slow()))
+            signal.setitimer(signal.ITIMER_REAL, self.seconds)
+
+    def __exit__(self, *exc: object) -> None:
+        import signal
+        if self._armed:
+            signal.setitimer(signal.ITIMER_REAL, 0)
+            signal.signal(signal.SIGALRM, self._old)
+
+
 def check_rule(node_id: str, text: str, expr: str) -> "Rule":
     """The rule a design's ``%% check box: <expression>`` line stands for, evaluated by the compiler."""
     from espalier.expressions import env, evaluate, parse
@@ -142,7 +167,10 @@ def check_rule(node_id: str, text: str, expr: str) -> "Rule":
 
     def check(ctx: RunContext) -> str | None:
         try:
-            ok = evaluate(tree, env(ctx))
+            with _time_limit(2.0):
+                ok = evaluate(tree, env(ctx))
+        except _Slow:
+            return f"`{expr}` took more than 2 seconds on this run; simplify it"
         except Exception as exc:  # noqa: BLE001
             return f"`{expr}` could not be evaluated on this run: {type(exc).__name__}: {exc}"
         return None if ok else f"`{expr}` is false on this run"

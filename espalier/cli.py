@@ -11,6 +11,7 @@ import asyncio
 import importlib.util
 import inspect
 import json
+import re
 import sys
 from pathlib import Path
 from types import ModuleType
@@ -66,7 +67,14 @@ def main(argv: list[str] | None = None) -> int:
     again: list[annotate.Span] | None = None
     if args.harness:
         harness = _load_module(args.harness, "esp_harness")
-        world, spans = _record(harness, args.cases, args.seed)
+        try:
+            world, spans = _record(harness, args.cases, args.seed)
+        except (Exception, SystemExit) as exc:  # noqa: BLE001 - the harness is the user's code: say what it did, not a traceback
+            where = _last_frame_in(exc, args.harness)
+            what = "called sys.exit()" if isinstance(exc, SystemExit) else f"raised {type(exc).__name__}: {exc}"
+            print(f"Espalier: your harness ({args.harness}) {what}{where}. Its run(cases, seed) has to return normally; "
+                  "fix it or the code it calls, then compile again.", file=sys.stderr)
+            return 2
         if not args.no_replay:
             again = _record_elsewhere(args)  # a second recording, in a fresh process with another hash seed
     from espalier.rules import outside_rule
@@ -169,7 +177,8 @@ def main(argv: list[str] | None = None) -> int:
     with (args.out / "receipt.md").open("a") as fh:
         fh.write(f"\n\nCompiled from inputs `{summary['inputs']['id']}` ({len(summary['inputs']['files'])} files by content, "
                  f"{args.cases} cases, seed {args.seed}); the same id means identical design, code and checks.\n")
-    (args.out / "receipt.json").write_text(json.dumps(summary, indent=2, default=str))
+    # an object's address (0x7f3a…) differs on every run; it must not make two identical compiles produce different receipts
+    (args.out / "receipt.json").write_text(re.sub(r"0x[0-9a-fA-F]{6,}", "0x…", json.dumps(summary, indent=2, default=str)))
     _write_trace(args.out / "trace.jsonl", spans)
 
     print("\n\n".join(render_markdown(receipts[d.flow]) for d in designs) if args.verbose else _one_line(receipt, args.out))
@@ -268,6 +277,13 @@ def _rules_for(design: Design, designs: list[Design], rules: list[Rule]) -> list
         elif r.node_id == design.flow and (not design.is_layer or norm(r.description) in layer_rules[design.flow]):
             out.append(r)
     return out
+
+
+def _last_frame_in(exc: BaseException, path: Any) -> str:
+    """" (file.py line N)" for the innermost frame of the traceback that is in the user's project, if any."""
+    import traceback
+    frames = [f for f in traceback.extract_tb(exc.__traceback__) if "/espalier/" not in f.filename.replace("\\", "/")]
+    return f" ({Path(frames[-1].filename).name} line {frames[-1].lineno})" if frames else ""
 
 
 def _record(harness: ModuleType, cases: int, seed: int) -> tuple[Any, list[annotate.Span]]:
@@ -450,9 +466,14 @@ def _record_elsewhere(args: argparse.Namespace) -> list[annotate.Span] | None:
     with tempfile.TemporaryDirectory(prefix="esp-replay-") as tmp:
         out = Path(tmp) / "spans.json"
         env = {**os.environ, "PYTHONHASHSEED": str((args.seed * 7919 + 1) % 4294967295)}
-        done = subprocess.run([sys.executable, "-m", "espalier.cli", "record", "--harness", str(args.harness),
-                               "--cases", str(args.cases), "--seed", str(args.seed), "--out", str(out)],
-                              capture_output=True, text=True, env=env, cwd=os.getcwd(), timeout=600, stdin=subprocess.DEVNULL)
+        try:
+            done = subprocess.run([sys.executable, "-m", "espalier.cli", "record", "--harness", str(args.harness),
+                                   "--cases", str(args.cases), "--seed", str(args.seed), "--out", str(out)],
+                                  capture_output=True, text=True, env=env, cwd=os.getcwd(), timeout=600, stdin=subprocess.DEVNULL)
+        except subprocess.TimeoutExpired:
+            _REPLAY["error"] = "the replay ran longer than 10 minutes"
+            print(f"Espalier: {_REPLAY['error']} and was stopped", file=sys.stderr)
+            return None
         if done.returncode != 0 or not out.exists():
             _REPLAY["error"] = (done.stderr.strip().splitlines() or ["?"])[-1]
             print(f"Espalier: the replay could not run in a separate process: {_REPLAY['error']}", file=sys.stderr)
