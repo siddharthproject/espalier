@@ -31,6 +31,14 @@ TOOLS: dict[str, dict[str, Any]] = {
         "description": "Open questions waiting for the user.",
         "inputSchema": {"type": "object", "properties": {}},
     },
+    "esp_request_design_change": {
+        "description": ("While building: the design can't be built as written. Say which flow, why, and the change you "
+                        "need. If the user auto-accepts design changes you may edit the design now; otherwise wait for "
+                        "their answer. Never work around the design."),
+        "inputSchema": {"type": "object", "required": ["flow", "reason", "change"], "properties": {
+            "flow": {"type": "string"}, "reason": {"type": "string", "description": "what you hit"},
+            "change": {"type": "string", "description": "the design change you need"}}},
+    },
     "esp_record_decision": {
         "description": ("Record a lower-level choice in a design (usually the box's inner layer). origin is filled "
                         "(an implementation detail), assumed (a guess the user would notice) or open (a question "
@@ -52,6 +60,7 @@ class Backend(Protocol):
     def questions(self) -> list[dict[str, Any]]: ...
     def record_decision(self, flow: str, topic: str, choice: str, step: str | None, origin: str,
                         options: list[str]) -> dict[str, Any]: ...
+    def request_design_change(self, flow: str, reason: str, change: str) -> dict[str, Any]: ...
 
 
 @node("mcp")
@@ -128,6 +137,11 @@ def call_tool(message: dict, backend: Backend) -> dict:
         if name == "esp_questions":
             questions = backend.questions()
             return _result(json.dumps(questions, indent=2) if questions else "No open questions.")
+        if name == "esp_request_design_change":
+            missing = [k for k in ("flow", "reason", "change") if not str(args.get(k) or "").strip()]
+            if missing:
+                return _result(f"missing {', '.join(missing)}", error=True)
+            return _result(backend.request_design_change(str(args["flow"]), str(args["reason"]), str(args["change"]))["text"])
         missing = [k for k in ("flow", "topic", "choice") if not str(args.get(k) or "").strip()]
         if missing:
             return _result(f"missing {', '.join(missing)}", error=True)

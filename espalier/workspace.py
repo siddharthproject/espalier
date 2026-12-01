@@ -832,8 +832,57 @@ class Project:
             return {**{f: self.changes(f) for f in gone}, **{flow: c for flow in self.designs() if (c := self.changes(flow))}}
         return {flow: changes for flow in self.designs() if (changes := self.changes(flow))}
 
+    # --- design changes during a build: the agent hits a wall, asks (or, if allowed, just does it) ---
+
+    def design_change_mode(self) -> str:
+        return "auto" if self.config.get("design_changes") == "auto" else "ask"
+
+    def _request_file(self) -> Path:
+        return self.state / "build" / "design-request.json"
+
+    def _grant_file(self) -> Path:
+        return self.state / "build" / "design-grant.json"
+
+    def design_request(self) -> dict[str, Any] | None:
+        try:
+            return json.loads(self._request_file().read_text())
+        except (OSError, ValueError):
+            return None
+
+    def request_design_change(self, flow: str, reason: str, change: str) -> dict[str, Any]:
+        """The builder says the design can't be built as written. With 'auto' it may edit the design now; with
+        'ask' it waits for the user (the studio shows the request)."""
+        if self.design_change_mode() == "auto":
+            self._record_design_change(flow, reason, change, "auto-accepted")
+            return {"status": "auto", "text": "Design changes are auto-accepted in this project: edit the design, "
+                    "and say in your final message what you changed and why. The user sees it as a change."}
+        request = {"flow": flow, "reason": reason, "change": change, "status": "pending", "at": datetime.now(UTC).isoformat()}
+        self._request_file().parent.mkdir(parents=True, exist_ok=True)
+        self._request_file().write_text(json.dumps(request, indent=2))
+        return {"status": "pending", "text": "Asked the user. Stop building the affected part and tell them what you need; "
+                "once they allow it you can edit the design (this call will say so), and you carry on."}
+
+    def answer_design_request(self, allow: bool) -> dict[str, Any]:
+        request = self.design_request()
+        if not request:
+            raise WorkspaceError("there is no design change waiting for an answer")
+        request["status"] = "allowed" if allow else "declined"
+        self._request_file().write_text(json.dumps(request, indent=2))
+        if allow:
+            self._grant_file().write_text(json.dumps({"flow": request.get("flow"), "at": datetime.now(UTC).isoformat()}))
+            self._record_design_change(request["flow"], request["reason"], request["change"], "allowed by the user")
+        return request
+
+    def _record_design_change(self, flow: str, reason: str, change: str, how: str) -> None:
+        log = self.state / "build" / "design-changes.md"
+        log.parent.mkdir(parents=True, exist_ok=True)
+        with log.open("a") as fh:
+            fh.write(f"- {datetime.now(UTC).strftime('%Y-%m-%d %H:%M')} · {flow} · {how}: {change}. Why: {reason}\n")
+
     def start_build(self, mode: str | None = None, wait: bool = False) -> BuildState:
         """Hand the draft to a coding agent. ``mode`` is 'claude', 'codex' or 'handoff'."""
+        self._grant_file().unlink(missing_ok=True)  # a new build starts without permission to change the design
+        self._request_file().unlink(missing_ok=True)
         mode = mode or self.config["agent"]
         if mode not in AGENTS:
             raise WorkspaceError(f"unknown agent {mode!r}; use one of {', '.join(AGENTS)}")
@@ -1851,6 +1900,7 @@ class Project:
             "tests": self._safe(self.tests, []), "builtin_steps": BUILTIN_PHRASES,
             "lifecycle": self._safe(self.lifecycle, None), "agent_status": self.agent_status(),
             "design_problems": self._safe(self.design_format_problems, []),
+            "design_changes": {"mode": self.design_change_mode(), "request": self.design_request()},
             "talked": (self.state / "chat" / "design-prompt.md").exists(),  # a conversation was started here before
         }
 
@@ -2290,15 +2340,17 @@ The design is done: {flows}, with its scenarios in the matching .feature files. 
 it says which @node marker goes on which function and which rules need definitions.
 Stay inside the design. Every function that does a step carries that step's @node marker; don't add behavior
 the design doesn't have (the compiler fails code that runs outside every box, steps the design doesn't have, and
-effects it doesn't list). If the design is missing something you need, stop and tell the user: they change the
-design, then you build again.
+effects it doesn't list). If the design is missing something you need, or can't be built as written, call
+esp_request_design_change (flow, why, and the change you need). If the project auto-accepts design changes it says so
+and you edit the design yourself, telling the user what changed; otherwise wait: the user decides, and once they
+allow it you may edit the design and carry on. Never work around the design silently.
 Espalier has already written the code skeleton from the design ({code}/): every step's function with its @node
 marker, every decision's choose(...) call, and each step's rules in its docstring. Fill in the bodies. Don't add,
 remove or rename @node markers or choose(...) calls; helper functions are fine, but each step's work happens in
 its marked function. The compiler checks every marker against the design.
 Tests are the design's scenarios: write step definitions for them in checks/steps.py so they run on every compile
 (Python tests don't count as evidence). Talk to the user about anything the design doesn't settle. Don't change the
-design itself while building: if it's wrong, say so and the user changes it.
+design itself while building except through esp_request_design_change, as above.
 Compile with the espalier tools or `esp compile` and fix what it reports; a hook compiles before you stop.
 When it compiles, tell the user to record a version (Record a version in the studio, or `esp approve`).
 """

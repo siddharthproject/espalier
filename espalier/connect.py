@@ -62,6 +62,10 @@ class ProjectBackend:
         return self.project.record_decision(flow, topic, choice, step=step, origin=origin, options=options)
 
 
+    def request_design_change(self, flow: str, reason: str, change: str) -> dict[str, Any]:
+        return self.project.request_design_change(flow, reason, change)
+
+
 def serve_mcp(root: Path, stdin=sys.stdin, stdout=sys.stdout) -> None:
     backend = ProjectBackend(Project(root))
     for line in stdin:

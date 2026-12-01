@@ -1161,6 +1161,15 @@ function simpleState(){
   if(n) return {text:`${n} change${n>1?"s":""} since v${last?.number ?? "?"}`, btn:`Build ${n} change${n>1?"s":""}`, act:"build"};
   return {text:`Built v${last?.number ?? "?"}${compiled?" · compiles ✓":" · not compiled yet"}`, btn:"Built", off:true};
 }
+function renderDesignRequest(){
+  const r = (S.design_changes||{}).request, pending = r && r.status==="pending"; let b = $("dcreq");
+  if(!pending){ if(b) b.remove(); return; }
+  if(!b){ b = document.createElement("div"); b.id = "dcreq"; b.style.cssText = "position:fixed;top:52px;left:50%;transform:translateX(-50%);z-index:60;max-width:640px;width:calc(100% - 32px);background:var(--bg2,#222);color:var(--fg,#eee);border:2px solid var(--warn,#c47f00);border-radius:10px;padding:12px 14px;box-shadow:0 6px 24px rgba(0,0,0,.35)"; document.body.appendChild(b); }
+  b.innerHTML = `<div><b>The agent wants to change the design</b> <span class="small muted">· ${esc(r.flow)}</span></div><div class="small" style="margin:6px 0"><b>Why:</b> ${esc(r.reason)}<br><b>Change:</b> ${esc(r.change)}</div>
+    <div class="row" style="gap:8px"><button class="primary" id="dcallow">Allow it</button><button id="dcno">Keep the design as it is</button></div>`;
+  const answer = allow => act(async ()=>{ await api("/api/design-changes", {allow}); await sendToAgent(allow ? "Design change allowed: edit the design as you proposed (esp_request_design_change said you could), tell me what changed, then carry on building." : "Design change declined: keep the design as it is. Build what you can within it, or tell me what you would need."); }, allow ? "Allowed. The agent can edit the design now" : "Declined");
+  $("dcallow").onclick = ()=>answer(true); $("dcno").onclick = ()=>answer(false);
+}
 function renderSimpleBar(){
   const d = curD(), el = $("simplebar"); if(!d){ el.innerHTML = ""; return; }
   const st = simpleState(), view = (d.built || simpleView!=="built") ? simpleView : "changes", last = S.versions && S.versions[0];
@@ -1170,10 +1179,13 @@ function renderSimpleBar(){
     ${simpleArt==="flow"?`<span class="vsw" title="What to show: the changes since the last build, the draft as it will be built, or the built design">${[["changes","Changes"],["draft","Draft"],["built",`Built${last?" v"+last.number:""}`]].map(([k,l])=>
       `<button data-v="${k}" class="${view===k?"on":""}" ${(k==="built"&&!d.built)?"disabled":""}>${l}</button>`).join("")}</span>`:""}
     ${simpleArt==="flow"?`<button id="simpleedit" class="${simpleEdit?"on":""}" title="Edit the flow: add boxes, drag from one box onto another to draw a line, click a line to relabel or remove it">${simpleEdit?"Done editing":"Edit"}</button>`:""}
+    <select id="dcmode" title="When the agent can't build something as designed: ask you first, or accept its design change automatically" style="max-width:150px">${[["ask","Ask before design changes"],["auto","Auto-accept design changes"]].map(([k,l])=>`<option value="${k}" ${((S.design_changes||{}).mode||"ask")===k?"selected":""}>${l}</option>`).join("")}</select>
     <span class="st" title="${esc(st.title || st.text)}">${esc(st.text)}</span>
     <button class="primary" id="simplego" ${st.off?"disabled":""}>${esc(st.btn)}</button>`;
   el.querySelectorAll("[data-art]").forEach(b=>b.onclick=()=>{ simpleArt = b.dataset.art; store.set("simpleArt", simpleArt); renderSimpleBar(); renderSimpleDesign(true); });
   el.querySelectorAll("[data-v]").forEach(b=>b.onclick=()=>{ simpleView = b.dataset.v; store.set("simpleView", simpleView); renderSimpleBar(); renderSimpleDesign(true); });
+  renderDesignRequest();
+  $("dcmode").onchange = e=>act(()=>api("/api/design-changes", {mode:e.target.value}), e.target.value==="auto" ? "Design changes during a build are accepted automatically" : "The agent will ask before changing the design during a build");
   if($("simpleedit")) $("simpleedit").onclick = ()=>{ simpleEdit = !simpleEdit; if(simpleEdit) simpleView = "draft"; renderSimpleBar(); renderSimpleDesign(true); };
   $("simplego").onclick = ()=>{ if(st.act==="build") simpleBuild(); else if(st.act==="save") openApprove(); };
 }

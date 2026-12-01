@@ -165,3 +165,19 @@ def test_research_mode_lets_the_agent_read_and_take_notes_but_not_build(tmp_path
 def test_research_mode_off_leaves_idle_open(tmp_path):
     root = _research(tmp_path, on=False)
     assert _call(root, "Edit", file_path="src/shop.py").allow
+
+
+def test_design_changes_during_a_build_ask_or_auto(tmp_path):
+    import json
+    from espalier.agents.guard import guard
+    (tmp_path / "design").mkdir()
+    (tmp_path / ".espalier" / "build").mkdir(parents=True)
+    (tmp_path / ".espalier" / "build" / "state.json").write_text(json.dumps({"status": "running"}))
+    payload = {"tool_name": "Edit", "tool_input": {"file_path": str(tmp_path / "design" / "main.mmd")}}
+    ask = guard(payload, "auto", str(tmp_path))
+    assert not ask.allow and "esp_request_design_change" in ask.reason
+    (tmp_path / ".espalier" / "build" / "design-grant.json").write_text("{}")  # the user allowed it
+    assert guard(payload, "auto", str(tmp_path)).allow
+    (tmp_path / ".espalier" / "build" / "design-grant.json").unlink()
+    (tmp_path / "espalier.json").write_text(json.dumps({"design_changes": "auto"}))
+    assert guard(payload, "auto", str(tmp_path)).allow

@@ -33,6 +33,8 @@ class Event:
     isolate: bool = False  # isolation on: the builder cannot change the checks
     research: bool = False  # research mode: with nothing running, the agent reads and takes notes but builds nothing
     designs_dir: str = "design"
+    design_changes: str = "ask"  # during a build, a change to the design: "ask" the user first, or "auto" accept it
+    design_granted: bool = False  # the user has allowed design changes for this build
 
 
 @dataclass
@@ -88,7 +90,9 @@ def read_event(payload: dict, stage: str, root: str) -> Event:
     return Event(tool=tool, stage=stage, file=str(file) if file else None, command=str(tool_input.get("command", "")),
                  read=str(read) if read else None, code=str(config.get("code", "src")).strip("/"),
                  checks=tuple(checks + [f + "/" for f in folders]), isolate=bool(config.get("isolate_checks", False)),
-                 research=bool(config.get("research_mode", False)), designs_dir=str(config.get("designs", "design")).strip("/"))
+                 research=bool(config.get("research_mode", False)), designs_dir=str(config.get("designs", "design")).strip("/"),
+                 design_changes="auto" if config.get("design_changes") == "auto" else "ask",
+                 design_granted=(Path(root) / STATE_DIR / "build" / "design-grant.json").is_file())
 
 
 @node("guard.target")
@@ -166,7 +170,9 @@ def _judge(event: Event, where: Target, designs: str) -> tuple[bool, str]:
     if event.stage == "plan" and not in_designs:
         return False, "planning writes only designs (inner layers and decisions), no code"
     if event.stage == "build" and in_designs and "/" not in where.path[len(designs) + 1:]:
-        return False, "that is the user's own design layer; only they change it"
+        if event.design_changes == "auto" or event.design_granted:
+            return True, ""  # the user allowed design changes while building; the studio shows each one as a change
+        return False, "that is the user's own design layer, and design changes during a build need their OK"
     if event.stage == "verify" and not _is_check(where.path, event):
         return False, "while verifying, only the checks (rule definitions, harness, step definitions) can be written"
     if event.stage == "build" and event.isolate and _is_check(where.path, event):
@@ -186,7 +192,8 @@ def deny(event: Event, where: Target, why: str, designs: str) -> Verdict:
         "plan": f"While planning, write inner layers under {designs}/<flow>/ and decisions only.",
         "build": f"While building, change the code"
                  + ("; the checks belong to the verifier" if event.isolate else ", rule definitions and tests")
-                 + f"; leave {designs}/*.mmd to the user and say in your final message if the design looks wrong.",
+                 + f"; if the design can't be built as written, call esp_request_design_change with the reason and "
+                 f"the change you need, then wait: the user decides. Don't work around the design.",
         "design": f"Keep the design current in {designs}/*.mmd and notes in notes/; tell the user to press Build when it's ready.",
         "idle": "To design, run `esp plan` (or edit the design in the studio); to build, `esp build`. "
                 "Write findings to a notes file meanwhile.",

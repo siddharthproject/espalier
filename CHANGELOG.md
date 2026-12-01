@@ -6,6 +6,11 @@ comes from where there is one.
 ## 2026-12-01 · Design and build with your agent, held to the design
 
 ### Added
+- **Design changes during a build: ask, or auto-accept.** A selector in the bar sets whether the agent must ask before
+  changing the design when it can't build something as written (default *Ask*), or may just do it (*Auto-accept*; each
+  change shows up as a change, and is logged in `.espalier/build/design-changes.md`). When it asks, the agent calls the
+  new `esp_request_design_change` tool; you see why and what it needs, and **Allow it** or **Keep the design as it is**
+  (your answer is typed to the agent). The guard enforces it: without your OK or auto, design edits stay blocked.
 - **Edit the flow like a diagram.** *Edit* adds **+ Step** and **+ Decision**. Drag a box to move it (positions are
   kept in your browser). A selected box shows a blue dot: drag it onto another box to draw a line. Click a line to
   label it, delete it, or drag either end onto another box to reconnect it. **Delete** (or the red button) removes

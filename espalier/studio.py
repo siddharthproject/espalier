@@ -160,6 +160,13 @@ class _Handler(BaseHTTPRequestHandler):
                 _P._agent_cache = None
                 self._json({"connected": credentials.connected()})
                 return
+            if parts[:2] == ["api", "design-changes"]:  # during a build: ask before the agent changes the design, or auto-accept
+                if body.get("mode") in ("ask", "auto"):
+                    self.app.project.set_config(design_changes=body["mode"])
+                if "allow" in body:
+                    self.app.project.answer_design_request(bool(body["allow"]))
+                self._json({"design_changes": {"mode": self.app.project.design_change_mode(), "request": self.app.project.design_request()}})
+                return
             if parts[:2] == ["api", "agent"]:  # choose the agent, and look again whether it's ready
                 from espalier.workspace import Project as _P, agent_status
                 if body.get("agent") and self.app.project is not None:
