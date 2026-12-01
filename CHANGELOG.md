@@ -46,6 +46,13 @@ comes from where there is one.
   and anywhere outside the project are off limits. While building, the design is frozen.
 
 ### Fixed
+- Build now stops on undecided questions in the design with a dialog on the screen: answer each in your own words, pick
+  an option, or let the agent decide, then build. Before, it showed a one-line message and the screen had no place to
+  answer them.
+- A design that can't be built (for example a flow renamed inside its file) now says so in the status line.
+- The status text beside the Build button was squeezed to nothing by a spacer.
+- Whether a conversation was started in a project is kept in the project, so changing the studio's port no longer
+  starts a fresh conversation instead of resuming yours.
 - The design didn't redraw while you were talking to the agent: the page skips redrawing while you type in a text
   box, and the terminal counted as one. It now redraws the design when it changes, with the terminal focused.
 - An agent that renamed a flow inside its file (`%% flow: x` in `y.mmd`) made the file and flow disagree. It is now

@@ -1850,6 +1850,8 @@ class Project:
             "questions": self._safe(self.questions, []), "plan": self.plan_state(), "plan_modes": PLAN_MODES,
             "tests": self._safe(self.tests, []), "builtin_steps": BUILTIN_PHRASES,
             "lifecycle": self._safe(self.lifecycle, None), "agent_status": self.agent_status(),
+            "design_problems": self._safe(self.design_format_problems, []),
+            "talked": (self.state / "chat" / "design-prompt.md").exists(),  # a conversation was started here before
         }
 
     @staticmethod

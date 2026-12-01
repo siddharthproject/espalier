@@ -26,6 +26,7 @@ a{color:var(--accent);cursor:pointer;text-decoration:none} a:hover{text-decorati
 .journey{display:flex;align-items:center;gap:6px;padding:6px 12px;border-bottom:1px solid var(--line);background:var(--side);font-size:12.5px;flex-wrap:wrap}
 .journey:empty{display:none} body.noproject .journey{display:none}
 body.simple .journey,body.simple .activity,body.simple .side,body.simple .gutter,body.simple .insp,body.simple .tabs,body.simple .status,body.simple .cmd,body.simple #agentchip,body.simple .crumbbar,body.simple .legend{display:none!important}
+body.simple .top>.grow{display:none}
 body.simple .app{grid-template-rows:44px minmax(0,1fr)} body.simple .work{grid-template-columns:minmax(0,1fr)}
 body.simple .editrow{grid-template-columns:minmax(0,1fr)} body.simple .center{grid-template-rows:minmax(0,1fr) minmax(220px,42vh)}
 body.simple.noproject .center{grid-template-rows:minmax(0,1fr) 0}
@@ -478,6 +479,8 @@ function wireQuestions(el){
   el.querySelectorAll("button[data-o]").forEach(b=>b.onclick=()=>ans(+b.dataset.q, {choice: qs[+b.dataset.q].options[+b.dataset.o]}, "Answered: it is now yours"));
   el.querySelectorAll("button[data-own]").forEach(b=>b.onclick=()=>{ const v=el.querySelector(`input[data-qown="${b.dataset.own}"]`).value.trim(); if(v) ans(+b.dataset.own, {choice:v}, "Answered in your words"); });
   el.querySelectorAll("button[data-agent]").forEach(b=>b.onclick=()=>ans(+b.dataset.agent, {agent:true}, "Left to the agent"));
+  const answered = () => window.onAnswered && window.onAnswered();
+  el.querySelectorAll("button[data-q],button[data-own],button[data-agent],button[data-rej]").forEach(b=>{ const f = b.onclick; b.onclick = async e=>{ await f(e); await new Promise(r=>setTimeout(r, 30)); while(busy) await new Promise(r=>setTimeout(r, 50)); answered(); }; });
   el.querySelectorAll("button[data-rej]").forEach(b=>b.onclick=()=>ans(+b.dataset.rej, {reject:true}, "Rejected: the next plan must propose something else"));
   el.querySelectorAll("a[data-qgo]").forEach(a=>a.onclick=()=>{ const q = qs[+a.dataset.qgo]; openDesign(q.design, q.step || null); });
 }
@@ -1025,6 +1028,7 @@ function stepsOfText(text){ const ids = new Set(); for(const line of (text||"").
   return [...ids].map(id=>({id, decisions:[], origin:"stated", inner:null})); }
 function simpleState(){
   const d = flowD(); if(!d) return {text:"", btn:"Build", off:true};
+  if((S.design_problems||[]).length) return {text:"Design needs fixing: ask your agent", title:S.design_problems.join("\n"), btn:"Build", off:true};
   const n = (d.changes||[]).length, last = S.versions && S.versions[0], b = S.build.status;
   const compiled = !!d.check?.passed;
   if(!d.steps.length && !d.built) return {text:"Nothing designed yet", btn:"Build", off:true};
@@ -1040,7 +1044,7 @@ function renderSimpleBar(){
   const st = simpleState(), view = d.built ? simpleView : "draft", last = S.versions && S.versions[0];
   el.innerHTML = `<span class="vsw" title="What to show: the changes since the last build, the draft as it will be built, or the built design">${[["changes","Changes"],["draft","Draft"],["built",`Built${last?" v"+last.number:""}`]].map(([k,l])=>
       `<button data-v="${k}" class="${view===k?"on":""}" ${(k!=="draft"&&!d.built)?"disabled":""}>${l}</button>`).join("")}</span>
-    <span class="st" title="${esc(st.text)}">${esc(st.text)}</span>
+    <span class="st" title="${esc(st.title || st.text)}">${esc(st.text)}</span>
     <button class="primary" id="simplego" ${st.off?"disabled":""}>${esc(st.btn)}</button>`;
   el.querySelectorAll("[data-v]").forEach(b=>b.onclick=()=>{ simpleView = b.dataset.v; store.set("simpleView", simpleView); renderSimpleBar(); renderSimpleDesign(true); });
   $("simplego").onclick = ()=>{ if(st.act==="build") simpleBuild(); else if(st.act==="save") openApprove(); };
@@ -1090,8 +1094,7 @@ async function startAgentTerminal(restart){
   if(termStarting || !S || S.welcome) return; termStarting = true;
   try{
     if(restart && termId){ await api("/api/term/stop", {id: termId}).catch(()=>{}); termId = null; term?.reset(); }
-    const talked = store.get("talked:"+S.root, false);
-    const t = await api("/api/talk", {stage:"design", resume: talked});
+    const t = await api("/api/talk", {stage:"design", resume: !!S.talked || store.get("talked:"+S.root, false)});
     store.set("talked:"+S.root, true);
     await ensureTerminal(t.command ? `cd ${JSON.stringify(S.root)} && ${t.command}` : null, true);
   } catch(e){ toast(e.message, 8000); } finally { termStarting = false; }
@@ -1103,8 +1106,21 @@ function simplePanel(){
   if(!termId || termRoot !== S.root) startAgentTerminal(termRoot !== null && termRoot !== S.root); else fitTerminal();
 }
 const BUILD_MESSAGE = "Build it now from the draft design. Espalier has written the code skeleton: fill in the function bodies, keep every @node marker as it is, and follow .espalier/build/brief.md. Compile with the espalier tools until it compiles.";
+function openQuestions(){
+  const qs = S.questions || [];
+  window.onAnswered = ()=>{ if($("dlg").classList.contains("on") && $("dlgtitle").textContent.startsWith("Before building")) openQuestions(); };
+  $("dlgtitle").textContent = qs.length ? `Before building: ${qs.length} open question${qs.length>1?"s":""}` : "Before building: all answered";
+  $("dlgbody").innerHTML = qs.length ? `<div class="small muted" style="margin-bottom:6px">Your agent left these undecided in the design. Pick an answer, or let the agent decide.</div>${questionCards()}`
+    : `<div class="small">Everything is decided. Press Build.</div>`;
+  $("dlgfoot").innerHTML = `${qs.length?`<button id="qagentall">Let the agent decide all</button>`:""}<span class="grow"></span><button id="dlgcancel">Close</button><button class="primary" id="qbuild" ${qs.length?"disabled":""}>Build</button>`;
+  $("dlg").classList.add("on"); wireQuestions($("dlgbody"));
+  $("dlgcancel").onclick = ()=>{ window.onAnswered = null; closeDialog(); };
+  if($("qagentall")) $("qagentall").onclick = async ()=>{ for(const q of qs){ await api("/api/answer", {ref:q.id, agent:true}).catch(()=>{}); } lastState=""; await load(true); openQuestions(); };
+  $("qbuild").onclick = ()=>{ window.onAnswered = null; closeDialog(); simpleBuild(); };
+}
 async function simpleBuild(){
   const d = flowD(); if(!d || !d.steps.length) return toast("Nothing to build yet: talk it through first.");
+  if((S.questions||[]).length) return openQuestions();
   try{ await api("/api/build", {mode:"handoff"}); }catch(e){ return toast(e.message, 9000); }
   lastState = ""; await load(true);
   if(termId && termFg){  // an agent is running in the terminal: tell it to build
