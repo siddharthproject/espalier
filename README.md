@@ -2,26 +2,21 @@
 
 **Design differently. Write code differently. Compile, and know how it behaves.**
 
-Espalier is a new way to program, built around a **behavior compiler**:
+Programming has moved up a level before. We went from machine code to high-level languages, and a compiler made
+sure the high-level program behaved exactly as written once it ran as machine code. Espalier is the next level up:
+**you program in design and behavior**, and a **behavior compiler** checks that the code, whoever or whatever wrote it,
+does what you designed.
 
-1. **Design differently.** The design is the source of your program, not a sketch next to it:
-   flows of boxes, and the rules each box must keep. Any box can have a design of its own, a layer
-   down, as far as you need.
-2. **Write code differently.** Code is written against the design. Every box is one annotated unit
-   of code (`@node("checkout.charge_card")`) that the compiler can see, whoever writes it: you, or
-   an agent such as Claude Code or Codex.
-3. **Compile.** The behavior compiler runs the code against the design and gives a deterministic
-   verdict, with evidence on every box. If the code doesn't do what the design says, it doesn't
-   compile. What compiles can become a version you can roll back to.
+1. **Design.** Describe what the program does as flows of steps and the rules each step must keep, plus examples of
+   how it should behave. That is the source of your program. Any step can have a design of its own, a layer down.
+2. **Code.** A coding agent such as Claude Code or Codex writes the code, or you do. The design is what it has to meet.
+3. **Compile.** The compiler runs the code against your design and gives a **deterministic verdict**: the same code and
+   design always give the same answer. If the code doesn't behave as designed, it doesn't compile. What compiles can be
+   saved as a version you can roll back to.
 
 ```bash
-esp studio            # the IDE: open or create a project
-esp compile           # compile the code against the design (writes a receipt)
-esp build             # optional: an agent writes the code; then it is compiled and waits for your approval
+esp studio            # open the studio: design, build with your agent, compile
 ```
-
-**Start here:** [docs/wireframe-v0.md](docs/wireframe-v0.md), the first end-to-end
-slice, run against kaiju-memory's real retrieval pipeline.
 
 ## Quick start
 

@@ -1,7 +1,8 @@
 # Quick start
 
-Espalier is a studio for designing a program, having a coding agent build it, and compiling to know it behaves.
-You describe behavior; the agent writes the code; the compiler checks the code does what the design says.
+Espalier lets you program one level up from code: you describe the **design and behavior**, a coding agent writes the
+code, and the **behavior compiler** gives a deterministic verdict on whether the code does what you designed. The same
+code and design always give the same answer.
 
 ## 1. Open the studio
 
