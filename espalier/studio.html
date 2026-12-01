@@ -864,11 +864,18 @@ function welcomeHtml(inProject){
     </div><div>
       <h3>How every project goes</h3>
       <div class="life">
-        <b>1 · Design</b><span>Talk it through with your agent (research, questions, ideas) and it keeps the design up to date. The design is a flow of steps with rules, plus examples (scenarios). You can edit it yourself too.</span>
-        <b>2 · Build</b><span>Espalier writes the code skeleton from the design; your agent fills it in, held to the design.</span>
-        <b>3 · Compile</b><span>Espalier runs the code and verifies it does what the design says. Same code, same verdict, every time.</span>
-        <b>4 · Version</b><span>Save what compiles. To change anything later, go back to Design and round again.</span>
+        <b>1 · Design</b><span>Talk it through with your agent (research, questions, ideas) and it keeps the design up to date: a flow of steps with rules, plus examples (scenarios). Edit it yourself too: add boxes, drag lines, delete.</span>
+        <b>2 · Build</b><span>Espalier writes the code skeleton from the design; your agent fills it in, held to the design. If it can't build something as designed, it asks you (or, if you chose auto-accept, changes the design and tells you).</span>
+        <b>3 · Compile</b><span>Espalier runs the code and verifies it does what the design says. Boxes turn green (compiles) or red; a yellow triangle marks a warning. Only the step that is due shows a button.</span>
+        <b>4 · Save a version</b><span>Optional, and separate from compiling: records design and code as a git commit in your project. Nothing is pushed.</span>
       </div>
+      <h3 style="margin-top:18px">Connect an agent</h3>
+      <div class="life">
+        <b>Claude Code</b><span>The default. Installed and signed in (<code>claude auth login</code>), or an Anthropic API key. Espalier starts it in the terminal below with its guard, a compile-before-finish hook and the Espalier tools.</span>
+        <b>Codex</b><span>Installed and signed in (<code>codex login</code>), or an OpenAI API key. It reads the contract from <code>AGENTS.md</code>; <code>esp setup codex</code> prints how to add the tools.</span>
+        <b>Your own agent</b><span>Cursor or any other: Espalier writes the same contract into <code>CLAUDE.md</code> and <code>AGENTS.md</code>, and any MCP client can use the tools through <code>esp mcp</code>.</span>
+      </div>
+      <div class="small muted" style="margin-top:6px">Pick or connect one from the agent chip at the top (project menu → Connect an agent). Keys are kept outside your projects. Full guide: <code>docs/quickstart.md</code>.</div>
       <div class="small muted" style="margin-top:10px">Inside a project, the bar at the top always shows where you are and the one thing to do next.</div>
     </div></div>
     <div style="margin-top:26px" class="small muted"><label><input type="checkbox" id="wlshow" ${store.get("welcome.show", true)?"checked":""}> Show this when a project opens</label></div></div>`;

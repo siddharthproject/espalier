@@ -6,6 +6,9 @@ comes from where there is one.
 ## 2026-12-01 · Design and build with your agent, held to the design
 
 ### Added
+- **A real quick start, and the project is open source (Apache 2.0).** `docs/quickstart.md` walks through opening the studio, connecting
+  Claude Code, Codex or your own agent (what each needs, what Espalier sets up, the tools an agent gets), the lifecycle, the colours,
+  and ask-versus-auto design changes. The welcome screen now shows how to connect an agent, and the README quick start is current.
 - **One lifecycle, read from watermarks.** The studio now shows only the step that is due. Design moved since the code was
   built: **Build N changes**. Code, checks or design moved since the last compile: **Compile** (or turn on *Compile
   automatically* and it runs by itself). Everything in step: no Build, no Compile, just "Built and compiled ✓" (and **Save

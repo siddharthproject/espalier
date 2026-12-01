@@ -3,6 +3,8 @@ name = "espalier"
 version = "0.0.1"
 description = "Check that code follows its design, and show the evidence on the design."
 requires-python = ">=3.12"
+license = "Apache-2.0"
+license-files = ["LICENSE"]
 dependencies = []
 
 [project.scripts]
