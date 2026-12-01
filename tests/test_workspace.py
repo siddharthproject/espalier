@@ -404,3 +404,15 @@ def test_unsaved_ignores_notes_and_settings_and_a_compiler_that_could_not_run_is
     (project.root / "src" / "orders.py").write_text("raise ImportError('no such module')\n")
     assert not project.check("orders").get("passed")
     assert project.sync()["compile_error"] or not project.sync()["compile_fresh"]
+
+
+def test_compile_without_a_flow_compiles_every_flow_and_other_commands_ask(tmp_path, capsys):
+    from espalier import commands
+    root = tmp_path / "two"
+    p = Project.init(root, flow="first")
+    p.new_flow("second")
+    code = commands.main(["--project", str(root), "compile"])
+    out = capsys.readouterr().out
+    assert "== first" in out and "== second" in out  # both flows were looked at
+    assert commands.main(["--project", str(root), "rule", "must be quick"]) != 0
+    assert "say which with --flow" in capsys.readouterr().err

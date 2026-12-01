@@ -6,6 +6,9 @@ comes from where there is one.
 ## 2026-12-01 · Design and build with your agent, held to the design
 
 ### Fixed
+- **`esp compile` compiles every flow.** With several flows and no `--flow` it used to compile only the first and print one verdict, so you
+  thought the project compiled. It now compiles all of them, and the commands that change or show one flow (`rule`, `add-step`, `show`,
+  and so on) ask you to say which with `--flow` instead of quietly using the first. It also no longer prints a receipt path that isn't there.
 - **"The agent is building" no longer sticks once the code compiled.** When an agent compiled the project itself, the bar could keep saying
   the agent was building and hide *Save version*. If the code has compiled against today's design, nothing is waiting, and Save shows.
 - **Compiler and import hardening, found by simulation.** A compile that runs too long (a harness that loops, sleeps or waits for input)

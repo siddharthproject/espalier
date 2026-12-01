@@ -174,6 +174,9 @@ def _run(args: argparse.Namespace) -> int:
         return 0
     project = Project(_find_root(Path(args.project)))
     flow = _flow(project, getattr(args, "flow", None))
+    if args.command in ("show", "ask", "add-step", "rename", "remove", "connect", "disconnect", "rule", "unrule",
+                        "rename-id", "label", "mark", "undo", "discard"):
+        _need_flow(project, args)
 
     if args.command == "studio":
         from espalier.studio import serve
@@ -237,16 +240,24 @@ def _run(args: argparse.Namespace) -> int:
         print(f"Draft of '{flow}' reset to the built version.")
         return 0
     if args.command in ("compile", "check"):
-        result = project.check(flow, mutate=True if getattr(args, "mutate", False) else None,
-                               fresh=bool(getattr(args, "fresh", False)))
-        if result.get("cached"):
-            print("Nothing changed since the last compile (same design, code, checks and compiler): reusing its receipt.")
-        print(result.get("summary") or result.get("error"))
-        for problem in result.get("problems", []):
-            print(f"  - {problem}")
-        _compile_hints(result)
-        print(f"Receipt: {project.state / 'receipts' / flow / 'receipt.md'}")
-        return 0 if result.get("passed") else 1
+        named = getattr(args, "flow", None)
+        targets = [named] if named else (project.flows() or [flow])  # no flow named: compile every flow, not just the first
+        passed_all = True
+        for target in targets:
+            result = project.check(target, mutate=True if getattr(args, "mutate", False) else None,
+                                   fresh=bool(getattr(args, "fresh", False)))
+            if len(targets) > 1:
+                print(f"== {target}")
+            if result.get("cached"):
+                print("Nothing changed since the last compile (same design, code, checks and compiler): reusing its receipt.")
+            print(result.get("summary") or result.get("error"))
+            for problem in result.get("problems", []):
+                print(f"  - {problem}")
+            _compile_hints(result)
+            if (project.state / "receipts" / target / "receipt.md").exists():  # never point at a receipt that isn't there
+                print(f"Receipt: {project.state / 'receipts' / target / 'receipt.md'}")
+            passed_all = passed_all and bool(result.get("passed"))
+        return 0 if passed_all else 1
     if args.command == "build":
         if args.check:
             print(f"Compiling {len(project.flows())} flow(s) against the design…", flush=True)
@@ -590,7 +601,14 @@ def _flow(project: Project, name: str | None) -> str:
         return name
     if len(flows) == 1:
         return flows[0]
-    return flows[0] if flows else ""
+    return flows[0] if flows else ""  # commands that act on one flow check this themselves (see _need_flow)
+
+
+def _need_flow(project: Project, args: argparse.Namespace) -> None:
+    """A command that changes or shows one flow must not quietly pick the first of several."""
+    flows = project.flows()
+    if len(flows) > 1 and not getattr(args, "flow", None):
+        raise WorkspaceError(f"this project has {len(flows)} flows ({', '.join(flows)}); say which with --flow")
 
 
 def _print_changes(project: Project, flow: str, changes: list[str] | None = None) -> None:
