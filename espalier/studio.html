@@ -1056,41 +1056,95 @@ function selectSimple(d, id){
   if(!step){ bar.innerHTML = `<div class="small muted">Click a step to see its rules, edit it, open its inner flow, or ask the agent to break it down. <a id="stnew">Add a step</a></div>`;
     if($("stnew")) $("stnew").onclick = ()=>{ const v = prompt("New step"); if(v && v.trim()) act(()=>api(`/api/flow/${d.name}/edit`, {op:"add_step", label:v.trim(), after:"", decision:false}), "Step added"); }; return; }
   const path = d.name.replace(/\./g, "/") + "/" + id;
-  bar.innerHTML = `<div class="row" style="gap:10px;align-items:baseline"><b>${esc(step.label)}</b><span class="small muted">${step.decision?"decision · ":""}${esc(d.name)}.${esc(id)}</span><span class="grow"></span>
+  bar.innerHTML = `<div class="row" style="gap:10px;align-items:baseline"><b>${esc(step.label)}</b><span class="small muted">${step.decision?"decision · ":""}${esc(d.name)}.${esc(id)}</span><span class="grow"></span>${simpleEdit?`<button id="stdel" style="color:#c0392b">Delete step</button>`:""}
       ${step.inner ? `<button class="primary" id="openinner">Open inside</button>` : `<button id="askinner" title="The agent writes this step's own flow as a draft">Ask the agent to break it down</button>`}</div>
     ${step.inner ? `<div class="small muted">Has an inner flow: ${esc(step.inside||"")}</div>` : ""}
     <div class="small" style="margin-top:6px">${(step.rules||[]).length ? "Rules: " + step.rules.map((r,i)=>`<div>· ${esc(r)} <a data-rmrule="${i}" title="Remove this rule">✕</a></div>`).join("") : `<span class="muted">No rules on this step yet.</span>`}</div>
-    <div class="small" style="margin-top:6px;display:flex;gap:14px;flex-wrap:wrap"><a id="stren">Rename</a><a id="stadd">Add a step after</a><a id="strule">Add a rule</a><a id="stdec">${step.decision?"Make it a plain step":"Make it a decision"}</a><a id="stdel">Remove</a></div>`;
+    <div class="small" style="margin-top:6px;display:flex;gap:14px;flex-wrap:wrap"><a id="stren">Rename</a><a id="stadd">Add a step after</a><a id="strule">Add a rule</a><a id="stdec">${step.decision?"Make it a plain step":"Make it a decision"}</a></div>`;
   const ed = (body, ok) => act(()=>api(`/api/flow/${d.name}/edit`, body), ok);
   if($("stren")) $("stren").onclick = ()=>{ const v = prompt("New name for this step", step.label); if(v && v.trim() && v!==step.label) ed({op:"rename_step", step:id, label:v.trim()}, "Renamed"); };
   if($("stadd")) $("stadd").onclick = ()=>{ const v = prompt(`New step after "${step.label}"`); if(v && v.trim()) ed({op:"add_step", label:v.trim(), after:id, decision:false}, "Step added"); };
   if($("strule")) $("strule").onclick = ()=>{ const v = prompt(`A rule for "${step.label}" (plain words, or: check <step>: <expression>)`); if(v && v.trim()) ed({op:"add_rule", step:id, text:v.trim()}, "Rule added"); };
   if($("stdec")) $("stdec").onclick = ()=>ed({op:"set_decision", step:id, value:!step.decision}, "Changed");
-  if($("stdel")) $("stdel").onclick = ()=>{ if(confirm(`Remove "${step.label}" and its rules? Its neighbours get connected to each other.`)) { simpleSel = null; ed({op:"remove_step", step:id}, "Step removed"); } };
+  if($("stdel")) $("stdel").onclick = ()=>{ { simpleSel = null; ed({op:"remove_step", step:id}, "Step deleted — ⌘Z undoes"); } };
   bar.querySelectorAll("[data-rmrule]").forEach(a=>a.onclick = ()=>ed({op:"remove_rule", step:id, text:step.rules[+a.dataset.rmrule]}, "Rule removed"));
   if($("openinner")) $("openinner").onclick = ()=>{ simpleAt = step.inner; simpleSel = null; renderSimpleBar(); renderSimpleDesign(true); };
   if($("askinner")) $("askinner").onclick = async ()=>{ if(await sendToAgent(`Break down the step "${step.label}" into its own inner flow: write design/${path}.mmd (first line "%% flow: ${d.name}.${id}") with its own steps, arrows and rules, as a draft. Keep the rest of the design as it is.`)) toast("Asked the agent: the inner flow will show up on this step as it writes it.", 8000); };
 }
 
+// ---- visual editing: move boxes, draw / reconnect / delete lines ------------------------------
+const nodeId = el => { const n = el && el.closest && el.closest(".node"); const m = n && n.id.match(/flowchart-(.+)-\d+$/); return m ? m[1] : null; };
+const layoutKey = d => `layout:${S.root}:${d.name}`;
+function svgBits(host){
+  const svg = host.querySelector("svg"); if(!svg) return null;
+  const nodes = {}; svg.querySelectorAll(".node").forEach(n=>{ const id = nodeId(n); if(!id) return; const m = (n.getAttribute("transform")||"").match(/translate\(([-\d.]+),\s*([-\d.]+)\)/);
+    const box = (n.querySelector("rect,polygon,circle,path")||n).getBBox(); nodes[id] = {el:n, x:+m[1], y:+m[2], hw:box.width/2, hh:box.height/2}; });
+  const labels = [...svg.querySelectorAll(".edgeLabels > g")];
+  const edges = [...svg.querySelectorAll(".edgePaths path")].filter(p=>p.id && !p.dataset.hit).map((p,i)=>{ const m = (p.getAttribute("class")||"").match(/LS-(\S+) LE-(\S+)/); return m ? {path:p, from:m[1], to:m[2], label:labels[i]} : null; }).filter(Boolean);
+  return {svg, nodes, edges};
+}
+function clip(n, tx, ty){  // where a line from n's centre towards (tx,ty) leaves n's box
+  const dx = tx-n.x, dy = ty-n.y; if(!dx && !dy) return [n.x, n.y];
+  const k = Math.min(dx ? n.hw/Math.abs(dx) : 1e9, dy ? n.hh/Math.abs(dy) : 1e9); return [n.x+dx*k, n.y+dy*k]; }
+function reroute(B, only){
+  for(const e of B.edges){ const a = B.nodes[e.from], b = B.nodes[e.to]; if(!a || !b || (only && !only.has(e.from) && !only.has(e.to))) continue;
+    const [x1,y1] = clip(a, b.x, b.y), [x2,y2] = clip(b, a.x, a.y); e.path.setAttribute("d", `M${x1},${y1}L${x2},${y2}`);
+    if(e.label && e.label.getAttribute("transform")?.includes("translate(") && e.label.querySelector(".label foreignObject")?.getAttribute("width")!=="0") e.label.setAttribute("transform", `translate(${(x1+x2)/2},${(y1+y2)/2})`); }
+  if(B.sync) B.sync();
+}
+function moveNode(B, id, x, y){ const n = B.nodes[id]; n.x = x; n.y = y; n.el.setAttribute("transform", `translate(${x},${y})`); reroute(B, new Set([id])); }
+function applyLayout(d, host){  // positions the person chose (kept in this browser), applied on top of the automatic layout
+  let off; try{ off = store.get(layoutKey(d), {}); }catch(e){ off = {}; } const B = svgBits(host); if(!B) return; const moved = new Set();
+  for(const [id,[dx,dy]] of Object.entries(off||{})){ const n = B.nodes[id]; if(n && (dx||dy)){ n.x += dx; n.y += dy; n.base = [n.x-dx, n.y-dy]; n.el.setAttribute("transform", `translate(${n.x},${n.y})`); moved.add(id); } }
+  if(moved.size) reroute(B, moved);
+}
 function wireEdit(d, content){
   const ed = (body, ok) => act(()=>api(`/api/flow/${d.name}/edit`, body), ok);
   const add = dec => { const v = prompt(dec ? "The question this decision asks (e.g. Ontology valid?)" : "Name of the new step"); if(v && v.trim()) ed({op:"add_step", label:v.trim(), after:simpleSel||"", decision:dec, ...(simpleSel?{}:{insert:false})}, "Added"); };
   if($("addbox")) $("addbox").onclick = ()=>add(false); if($("adddec")) $("adddec").onclick = ()=>add(true);
-  const idOf = el => { const n = el && el.closest && el.closest(".node"); const m = n && n.id.match(/flowchart-(.+)-\d+$/); return m ? m[1] : null; };
-  let from = null;
-  content.querySelectorAll(".node").forEach(n=>{ n.style.cursor = "grab"; n.onmousedown = e=>{ from = idOf(n); n.classList.add("sel"); e.preventDefault(); }; });
-  content.onmouseover = e=>{ content.querySelectorAll(".node.target").forEach(x=>x.classList.remove("target")); if(from){ const t = idOf(e.target); if(t && t!==from) e.target.closest(".node").classList.add("target"); } };
-  document.onmouseup = e=>{ const a = from; from = null; content.querySelectorAll(".node.target").forEach(x=>x.classList.remove("target")); if(!a) return;
-    const b = idOf(document.elementFromPoint(e.clientX, e.clientY)); if(!b || b===a) return;
-    const step = d.steps.find(x=>x.id===a); const lab = step && step.decision ? (prompt("Label for this line (e.g. yes / no)") || "") : "";
-    ed({op:"connect", from:a, to:b, label:lab.trim()}, "Line drawn"); };
-  content.querySelectorAll(".edgePaths path").forEach(p=>{ const m = (p.getAttribute("class")||"").match(/LS-(\S+) LE-(\S+)/); if(!m) return; const [, f, t] = m;
-    const hit = p.cloneNode(); hit.removeAttribute("id"); hit.style.cssText = "stroke:transparent;stroke-width:14px;fill:none;cursor:pointer"; hit.setAttribute("marker-end",""); p.parentNode.appendChild(hit);
-    hit.onclick = e=>{ e.stopPropagation(); const bar = $("stepbar"); const nm = id=>(d.steps.find(x=>x.id===id)||{}).label||id;
-      bar.innerHTML = `<div class="row" style="gap:10px"><b>${esc(nm(f))} → ${esc(nm(t))}</b><span class="grow"></span><a id="elab">Label</a><a id="edel">Remove this line</a></div>`;
-      $("elab").onclick = ()=>{ const v = prompt("Label for this line (empty to clear)"); if(v!==null) ed({op:"label_arrow", from:f, to:t, label:v.trim()}, "Labelled"); };
-      $("edel").onclick = ()=>ed({op:"disconnect", from:f, to:t}, "Line removed"); }; });
+  const B = svgBits(content); if(!B) return; const svg = B.svg, NS = "http://www.w3.org/2000/svg";
+  let off; try{ off = store.get(layoutKey(d), {}) || {}; }catch(e){ off = {}; }
+  const base = {}; for(const [id,n] of Object.entries(B.nodes)){ const o = off[id]||[0,0]; base[id] = [n.x-o[0], n.y-o[1]]; }
+  const pt = e => { const p = svg.createSVGPoint(); p.x = e.clientX; p.y = e.clientY; return p.matrixTransform(svg.getScreenCTM().inverse()); };
+  let selEdge = null; const del = [];
+  const mk = (tag, attrs) => { const el = document.createElementNS(NS, tag); for(const k in attrs) el.setAttribute(k, attrs[k]); svg.appendChild(el); return el; };
+  const clearHandles = ()=>{ svg.querySelectorAll(".edh").forEach(x=>x.remove()); svg.querySelectorAll(".edgePaths path.esel").forEach(x=>{ x.classList.remove("esel"); x.style.stroke = ""; x.style.strokeWidth = ""; }); };
+  const nameOf = id => (d.steps.find(x=>x.id===id)||{}).label||id;
+  function dragLine(startPt, onDrop, fromEl){  // a rubber band from a point; calls onDrop(nodeId) on release
+    const line = mk("line", {class:"edh", x1:startPt.x, y1:startPt.y, x2:startPt.x, y2:startPt.y, stroke:"#2f6fed", "stroke-width":2.5, "stroke-dasharray":"5 4", "pointer-events":"none"});
+    const mv = e=>{ const p = pt(e); line.setAttribute("x2", p.x); line.setAttribute("y2", p.y); svg.querySelectorAll(".node.target").forEach(x=>x.classList.remove("target")); const t = nodeId(document.elementFromPoint(e.clientX, e.clientY)); if(t) B.nodes[t].el.classList.add("target"); };
+    const up = e=>{ document.removeEventListener("mousemove", mv); document.removeEventListener("mouseup", up); line.remove(); svg.querySelectorAll(".node.target").forEach(x=>x.classList.remove("target")); const t = nodeId(document.elementFromPoint(e.clientX, e.clientY)); if(t) onDrop(t); };
+    document.addEventListener("mousemove", mv); document.addEventListener("mouseup", up); }
+  function showNodeHandle(id){ clearHandles(); selEdge = null; const n = B.nodes[id]; if(!n) return;
+    const h = mk("circle", {class:"edh", cx:n.x+n.hw, cy:n.y, r:8, fill:"#2f6fed", stroke:"#fff", "stroke-width":2}); h.style.cursor = "crosshair"; h.appendChild(Object.assign(document.createElementNS(NS,"title"), {textContent:"Drag onto another box to draw a line from here"}));
+    h.onmousedown = e=>{ e.stopPropagation(); e.preventDefault(); dragLine({x:n.x+n.hw, y:n.y}, t=>{ if(t===id) return; const lab = n.el.classList.contains("decision") || (d.steps.find(x=>x.id===id)||{}).decision ? (prompt("Label for this line (e.g. yes / no)") || "") : ""; ed({op:"connect", from:id, to:t, label:lab.trim()}, "Line drawn"); }); }; }
+  function selectEdge(e){ clearHandles(); simpleSel = null; svg.querySelectorAll(".node.sel").forEach(x=>x.classList.remove("sel")); selEdge = e; e.path.classList.add("esel"); e.path.style.stroke = "#2f6fed"; e.path.style.strokeWidth = "3px";
+    const len = e.path.getTotalLength(), p0 = e.path.getPointAtLength(0), p1 = e.path.getPointAtLength(len);
+    const grip = (p, which) => { const h = mk("circle", {class:"edh", cx:p.x, cy:p.y, r:7, fill:"#fff", stroke:"#2f6fed", "stroke-width":3}); h.style.cursor = "crosshair";
+      h.onmousedown = ev=>{ ev.stopPropagation(); ev.preventDefault(); const fixed = which==="start" ? B.nodes[e.to] : B.nodes[e.from]; dragLine({x:fixed.x, y:fixed.y}, t=>{ const a = which==="start" ? t : e.from, b = which==="start" ? e.to : t; if(a===b || (a===e.from && b===e.to)) return;
+        const lab = e.label?.querySelector(".label")?.textContent?.trim() || ""; act(async ()=>{ await api(`/api/flow/${d.name}/edit`, {op:"disconnect", from:e.from, to:e.to}); return api(`/api/flow/${d.name}/edit`, {op:"connect", from:a, to:b, label:lab}); }, "Line moved"); }); }; };
+    grip(p0, "start"); grip(p1, "end");
+    const nm = id=>esc(nameOf(id)); const bar = $("stepbar");
+    bar.innerHTML = `<div class="row" style="gap:10px;align-items:center"><b>${nm(e.from)} → ${nm(e.to)}</b><span class="small muted">drag either end onto another box to reconnect</span><span class="grow"></span><button id="elab">Label</button><button id="edel" style="color:#c0392b">Delete line</button></div>`;
+    $("elab").onclick = ()=>{ const v = prompt("Label for this line (empty to clear)"); if(v!==null) ed({op:"label_arrow", from:e.from, to:e.to, label:v.trim()}, "Labelled"); };
+    $("edel").onclick = ()=>ed({op:"disconnect", from:e.from, to:e.to}, "Line deleted"); }
+  // boxes: drag the body to move it, click to select (shows the connector dot)
+  for(const [id,n] of Object.entries(B.nodes)){ n.el.style.cursor = "grab";
+    n.el.onmousedown = e=>{ if(e.button) return; e.preventDefault(); const start = pt(e), x0 = n.x, y0 = n.y; let moved = false;
+      const mv = ev=>{ const p = pt(ev); if(!moved && Math.hypot(p.x-start.x, p.y-start.y) < 4) return; if(!moved){ moved = true; clearHandles(); } moveNode(B, id, x0+p.x-start.x, y0+p.y-start.y); };
+      const up = ()=>{ document.removeEventListener("mousemove", mv); document.removeEventListener("mouseup", up);
+        if(moved){ off[id] = [n.x-base[id][0], n.y-base[id][1]]; try{ store.set(layoutKey(d), off); }catch(err){} selectSimple(d, id); showNodeHandle(id); } };
+      document.addEventListener("mousemove", mv); document.addEventListener("mouseup", up); };
+    n.el.addEventListener("click", ()=>{ selectSimple(d, id); showNodeHandle(id); }); }
+  if(simpleSel && B.nodes[simpleSel]) showNodeHandle(simpleSel);
+  for(const e of B.edges){ const hit = e.path.cloneNode(); hit.removeAttribute("id"); hit.dataset.hit = "1"; hit.setAttribute("class", "edgehit"); hit.removeAttribute("marker-end"); hit.style.cssText = "stroke:transparent;stroke-width:16px;fill:none;cursor:pointer;pointer-events:stroke"; e.path.parentNode.appendChild(hit);
+    hit.onclick = ev=>{ ev.stopPropagation(); selectEdge(e); }; e.hit = hit; }
+  B.sync = ()=>{ for(const e of B.edges) if(e.hit) e.hit.setAttribute("d", e.path.getAttribute("d")); }; B.sync();
+  svg.addEventListener("click", ev=>{ if(ev.target===svg || !ev.target.closest(".node, .edgehit, .edh")){ clearHandles(); selEdge = null; simpleSel = null; svg.querySelectorAll(".node.sel").forEach(x=>x.classList.remove("sel")); selectSimple(d, null); } });
+  window.__edDelete = ()=>{ if(selEdge) return ed({op:"disconnect", from:selEdge.from, to:selEdge.to}, "Line deleted — ⌘Z undoes"), true;
+    if(simpleSel && B.nodes[simpleSel]){ const id = simpleSel; simpleSel = null; delete off[id]; try{ store.set(layoutKey(d), off); }catch(err){} return ed({op:"remove_step", step:id}, "Step deleted — ⌘Z undoes"), true; } return false; };
 }
+document.addEventListener("keydown", e=>{ if((e.key==="Delete"||e.key==="Backspace") && simple && simpleEdit && window.__edDelete && !(e.target.closest && e.target.closest("input,textarea,select,.xterm,[contenteditable]"))){ if(window.__edDelete()) e.preventDefault(); } });
 function stepsOfText(text){ const ids = new Set(); for(const line of (text||"").split("\n")){ if(line.trim().startsWith("%%")) continue;
   for(const m of line.matchAll(/(?:^|[\s>&-])([A-Za-z_]\w*)\s*[\[\{\(]/g)) ids.add(m[1]); }
   return [...ids].map(id=>({id, decisions:[], origin:"stated", inner:null})); }
@@ -1171,7 +1225,7 @@ function renderSimpleDesign(force){
       content.querySelectorAll(".node").forEach(node=>{ const m = node.id.match(/flowchart-(.+)-\d+$/); if(!m) return; const id = m[1], step = d.steps.find(x=>x.id===id); if(!step) return;
         node.style.cursor = "pointer"; node.onclick = e=>{ e.stopPropagation(); selectSimple(d, id); };
         node.ondblclick = ()=>{ if(step.inner){ simpleAt = step.inner; simpleSel = null; renderSimpleBar(); renderSimpleDesign(true); } }; });
-      selectSimple(d, d.steps.some(x=>x.id===simpleSel) ? simpleSel : null); if(simpleEdit) wireEdit(d, content); })
+      applyLayout(d, content); selectSimple(d, d.steps.some(x=>x.id===simpleSel) ? simpleSel : null); if(simpleEdit) wireEdit(d, content); })
     .catch(e=>{ const c = content.querySelector("#canvas"); if(c) c.innerHTML = `<div class="empty">Could not draw: ${esc(e.message||e)}</div>`; });
 }
 async function startAgentTerminal(restart){

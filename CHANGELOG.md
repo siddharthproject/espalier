@@ -6,9 +6,10 @@ comes from where there is one.
 ## 2026-12-01 · Design and build with your agent, held to the design
 
 ### Added
-- **Edit the flow like a diagram.** *Edit* adds **+ Step** and **+ Decision**; drag from one box onto another to draw
-  a line, click a line to label or remove it, click a box to rename, add rules or remove it. No Mermaid typing.
-  Scenarios can be edited as rows or text.
+- **Edit the flow like a diagram.** *Edit* adds **+ Step** and **+ Decision**. Drag a box to move it (positions are
+  kept in your browser). A selected box shows a blue dot: drag it onto another box to draw a line. Click a line to
+  label it, delete it, or drag either end onto another box to reconnect it. **Delete** (or the red button) removes
+  the selected box or line; ⌘Z undoes. No Mermaid typing.
 - **Scenarios say whose they are.** The agent tags each one `@stated` (follows from what you said) or `@assumed`
   (it extrapolated); the screen shows "you said this" or "agent's guess" with **Keep**, and **Keep all guesses** /
   **Ask the agent which are mine** for older ones. The agent is told to write scenarios at your level of detail.
