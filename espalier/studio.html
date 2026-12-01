@@ -678,7 +678,7 @@ function designSource(d){
     const width = s?.inner ? 4 : 2;
     const DF = {added:[P.dark?"#2d2347":"#efe8fb", P.dark?"#a47cf0":"#7b4fd0"], changed:[P.dark?"#42243a":"#fbe6f1", P.dark?"#ee62a6":"#c2347f"], removed:[P.dark?"#42290f":"#fdecd9", P.dark?"#f58b2a":"#d9700a"]};
     const col = df ? DF[df] : null;
-    const css = `fill:${col?col[0]:fill},stroke:${col?col[1]:stroke},stroke-width:${width}px,color:${P.text}${dash?`,stroke-dasharray:${dash}`:""}`;
+    const css = `fill:${col && !stt?col[0]:fill},stroke:${col?col[1]:stroke},stroke-width:${col&&stt?4:width}px,color:${P.text}${dash?`,stroke-dasharray:${dash}`:""}`;
     (combos[css] ||= {name:"k"+(n++), ids:[]}).ids.push(id);
   }
   for(const [css, c] of Object.entries(combos)){ lines.push(`    classDef ${c.name} ${css}`); lines.push(`    class ${c.ids.join(",")} ${c.name}`); }
@@ -1242,10 +1242,8 @@ function simpleSource(d, view){
   try{
     if(view==="built"){ const dd = {...d, text:d.built_text||"", steps: stepsOfText(d.built_text)}; lens = {check:false, origin:false, draft:false, state:true}; src = designSource(dd); }
     else if(view==="draft"){ lens = {check:false, origin:false, draft:false, state:true}; src = designSource(d); }
-    else if(!d.built){  // never built: everything is new, so everything is added
-      const ids = d.steps.map(x=>x.id); const dd = {...d, built:true, diagram: d.text.split("\n").filter(l=>!l.trim().startsWith("%%")).join("\n") + `\n    class ${ids.join(",")} added`};
-      lens = {check:false, origin:false, draft:true}; src = designSource(dd); }
-    else { lens = {check:false, origin:false, draft:true}; src = designSource(d); }
+    else if(!d.built){ lens = {check:false, origin:false, draft:false, state:true}; src = designSource(d); }  // nothing saved to compare with: show where each step stands
+    else { lens = {check:false, origin:false, draft:true, state:true}; src = designSource(d); }  // fill = where it stands; outline = what changed
   } finally { lens = saved; }
   return src;
 }
@@ -1275,8 +1273,8 @@ function renderSimpleDesign(force){
       <div class="muted" style="line-height:1.55">Start talking to ${esc(agentName())} below: what you want to build, what to look into first. As you agree on things it writes them here, and you can edit them too.</div></div>`;
     offerExistingCode(content.querySelector("#existingcode")); return; }
   const view = (d.built || simpleView!=="built") ? simpleView : "changes", seq = ++simpleSeq;
-  const title = {changes: d.built ? `Draft compared with the built design` : `Nothing has been built from this design yet: all of it is new`, draft:`The draft: what the next build will make`, built:`The built design: what the code was generated from`}[view];
-  content.innerHTML = `<div class="simpletitle">${d.layer?`<span class="crumbs">${simpleCrumbs(d)}</span> · `:""}${esc(title)}<div style="margin-top:6px">${stageStrip(d)}${view==="changes"?` <span class="small muted" style="margin-left:10px">diff colours: <b style="color:#a47cf0">added</b> · <b style="color:#ee62a6">updated</b> · <b style="color:#f58b2a">removed</b></span>`:""}</div></div>${simpleEdit?`<div class="row" id="edtools" style="padding:6px 12px;gap:8px;align-items:center"><button id="addbox">+ Step</button><button id="adddec">+ Decision</button><span class="small muted">Drag from one box onto another to draw a line. Click a line to label or remove it.</span></div>`:""}<div class="canvas" id="canvas"></div><div class="chg" id="stepbar" style="margin-top:0;border-top:1px solid var(--line)"></div>${view==="changes"?`<div class="chg" id="chg"></div>`:""}`;
+  const title = {changes: d.built ? `Draft compared with the built design` : `No saved version of this design yet, so there is nothing to compare with: showing where each step stands`, draft:`The draft: what the next build will make`, built:`The built design: what the code was generated from`}[view];
+  content.innerHTML = `<div class="simpletitle">${d.layer?`<span class="crumbs">${simpleCrumbs(d)}</span> · `:""}${esc(title)}<div style="margin-top:6px">${stageStrip(d)}${view==="changes" && d.built?` <span class="small muted" style="margin-left:10px">outline = what changed: <b style="color:#a47cf0">added</b> · <b style="color:#ee62a6">updated</b> · <b style="color:#f58b2a">removed</b></span>`:""}</div></div>${simpleEdit?`<div class="row" id="edtools" style="padding:6px 12px;gap:8px;align-items:center"><button id="addbox">+ Step</button><button id="adddec">+ Decision</button><span class="small muted">Drag from one box onto another to draw a line. Click a line to label or remove it.</span></div>`:""}<div class="canvas" id="canvas"></div><div class="chg" id="stepbar" style="margin-top:0;border-top:1px solid var(--line)"></div>${view==="changes"?`<div class="chg" id="chg"></div>`:""}`;
   content.querySelectorAll("a[data-at]").forEach(a=>a.onclick=()=>{ simpleAt = a.dataset.at === flowD().name ? null : a.dataset.at; simpleSel = null; renderSimpleBar(); renderSimpleDesign(true); });
   if(view==="changes"){ const chg = content.querySelector("#chg"); const items = d.changes || [];
     chg.innerHTML = items.length ? items.map(c=>{ const k = /^(add|new)/i.test(c) ? "a" : /^(remove|delete)/i.test(c) ? "r" : "c";

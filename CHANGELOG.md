@@ -6,6 +6,9 @@ comes from where there is one.
 ## 2026-12-01 · Design and build with your agent, held to the design
 
 ### Added
+- **Changes view keeps the stage colours.** Boxes stay blue / green / red (with the yellow triangle); only what changed since the
+  last saved version gets a coloured outline (purple added, pink updated, orange removed). With no saved version there is
+  nothing to compare, so no diff is drawn: before, every box looked "added" and hid the compile result.
 - **Steps with code show as built, even with no saved version or compile.** A step counts as built when a function in the code
   carries its marker; before, only steps in a saved version did, so a project with code looked like a fresh draft. There is
   also a **Compile** button beside Build and Save version: it runs the compiler on the code now and turns boxes green or red,
