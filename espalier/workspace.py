@@ -2267,6 +2267,10 @@ Your job in this conversation:
   `Feature: <flow>`, then `Scenario: <what>` with `Given ... / When ... / Then ...` lines in plain words.
   Built-in checks you can use in Then lines: "<box>" ran, "<box>" did not run, "<box>" takes "<arrow>",
   it succeeds, it fails with "<message>". The compiler runs these scenarios; Python tests don't count as evidence.
+- A step can have its own inner flow, to say how it works inside: design/<flow>/<step_id>.mmd, with the first line
+  `%% flow: <flow>.<step_id>` (and deeper ones as design/<flow>/<step_id>/<inner_id>.mmd). Draft these as you and the
+  user work out what a step really does; the user opens them from the step. The compiler later checks the code inside
+  that step against it.
 - Choices the user didn't make go in as decisions: `%% decision <step>: <topic> = <choice> (filled|assumed|open)`.
   Only the user states things; ask when it changes behavior.
 - Keep research findings in {notes}/ (markdown), so they outlast this conversation.
