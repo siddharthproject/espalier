@@ -20,7 +20,7 @@ def _new(tmp_path):
 
 def test_an_empty_project_asks_for_a_description_or_steps_when_no_model(tmp_path):
     p = _new(tmp_path)
-    assert p.lifecycle()["next"]["action"] == "describe"
+    assert p.lifecycle()["next"]["action"] == "talk"
     (p.state / "model.json").write_text(json.dumps({"ok": False}))
     step = p.lifecycle()["next"]
     assert step["action"] == "draw" and "add-step" in step["cli"]
@@ -76,3 +76,36 @@ def test_an_api_key_is_kept_outside_the_project_and_private(tmp_path, monkeypatc
     assert credentials.connected()["anthropic"].endswith("xxxx") and "…" in credentials.connected()["anthropic"]
     with pytest.raises(ValueError):
         credentials.save("anthropic", "not a key")
+
+
+def test_the_hook_commands_accept_every_stage_an_agent_runs_in(tmp_path):
+    """The hooks are real commands: a stage they don't accept would crash, and a crashed hook blocks the agent."""
+    import subprocess
+    import sys
+    p = _new(tmp_path)
+    for stage in ("plan", "build", "verify", "design"):
+        done = subprocess.run([sys.executable, "-m", "espalier", "guard", "--stage", stage, "--root", str(tmp_path)],
+                              input=json.dumps({"tool_name": "Read", "tool_input": {"file_path": "design/bill.mmd"}}),
+                              capture_output=True, text=True)
+        assert done.returncode == 0, (stage, done.stderr)
+
+
+def test_a_design_turn_cannot_end_on_a_broken_design(tmp_path):
+    p = _new(tmp_path)
+    assert p.design_format_problems() == []
+    (tmp_path / "design" / "bill.mmd").write_text("this is not a design\n")
+    assert any("isn't a valid design" in x for x in p.design_format_problems())
+    (tmp_path / "design" / "bill.mmd").write_text("%% flow: bill\nflowchart LR\n    a[A]\n")
+    (tmp_path / "design" / "bill.feature").write_text("just words\n")
+    assert any("bill.feature" in x for x in p.design_format_problems())
+
+
+def test_building_starts_from_the_skeleton_espalier_writes(tmp_path):
+    p = _new(tmp_path)
+    p.save_draft("bill", "%% flow: bill\nflowchart LR\n    add_tip[Add tip] --> split[Split shares]\n")
+    talk = p.conversation("build", agent="claude")
+    code = (tmp_path / "src" / "bill.py").read_text()
+    assert '@node("bill.add_tip")' in code and '@node("bill.split")' in code   # written before any agent runs
+    assert "--settings" in talk["command"] and "Fill in the bodies" in talk["prompt"]
+    settings = json.loads((tmp_path / ".espalier" / "chat" / "build-settings.json").read_text())
+    assert "--stage build" in settings["hooks"]["PreToolUse"][0]["hooks"][0]["command"]

@@ -140,7 +140,7 @@ def _guard_calls(world, rng, count):
         roots[kind] = root
     for n in range(count):
         tool = GUARD_TOOLS[n % len(GUARD_TOOLS)] if n < len(GUARD_TOOLS) * 3 else rng.choice(GUARD_TOOLS)
-        stage = rng.choice(["plan", "build", "verify", "idle", "auto", "auto"])
+        stage = rng.choice(["plan", "build", "verify", "design", "idle", "auto", "auto"])
         root = roots[rng.choice(list(roots))] if stage == "auto" else roots["idle"]
         path = rng.choice(GUARD_PATHS).replace("{abs}", str(root))
         tool_input = {}
@@ -159,11 +159,12 @@ def _guard_calls(world, rng, count):
     for kind in ("verify", "isolated", "research"):
         for tool in ("Write", "Edit", "Read", "Grep", "Bash"):
             for path in ("checks/rules.py", "checks/helpers.py", "src/app.py", "design/orders/save.mmd", "notes/findings.md",
-                         "design/orders.mmd", "README.md"):
+                         "design/orders.mmd", "README.md", "tests/test_app.py", "src/test_util.py", "design/orders.feature"):
                 tool_input = ({"file_path": path, "content": "x"} if tool in ("Write", "Edit") else
                               {"file_path": path} if tool == "Read" else {"pattern": "*", "path": path.split("/")[0]}
                               if tool == "Grep" else {"command": f"cat {path}"})
                 guard({"tool_name": tool, "tool_input": tool_input, "session_id": "s"}, stage="auto", root=str(roots[kind]))
+                guard({"tool_name": tool, "tool_input": tool_input, "session_id": "s"}, stage="design", root=str(roots[kind]))
 
 
 def _mcp_messages(world, rng, count):

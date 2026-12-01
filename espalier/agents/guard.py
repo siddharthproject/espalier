@@ -114,11 +114,31 @@ def _under(path: str, folder: str) -> bool:
     return path == folder or path.startswith(folder + "/")
 
 
+def _is_python_test(path: str) -> bool:
+    name = path.rsplit("/", 1)[-1]
+    return name.endswith(".py") and (name.startswith("test_") or name.endswith("_test.py") or name == "conftest.py"
+                                     or "/tests/" in "/" + path or path.startswith("tests/"))
+
+
 def _is_check(path: str, event: Event) -> bool:
     return any(path == c or (c.endswith("/") and path.startswith(c)) for c in event.checks)
 
 
 def _judge(event: Event, where: Target, designs: str) -> tuple[bool, str]:
+    if event.stage == "design":  # a design conversation: research and design freely, build later
+        if event.tool in READ_TOOLS or event.tool == "Bash" or where.path is None:
+            return True, ""
+        if not where.inside:
+            return False, "it is outside the project"
+        if where.path == STATE_DIR or where.path.startswith(STATE_DIR + "/"):
+            return False, "that is Espalier's own state (receipts, versions, briefs)"
+        if _is_python_test(where.path):
+            return False, ("tests are part of the design here: write them as scenarios (Given/When/Then) in "
+                           f"{designs}/<flow>.feature, not as Python tests")
+        if _under(where.path, event.code) or _is_check(where.path, event):
+            return False, ("we're still designing: the project's code and checks are written when the user presses "
+                           "Build (notes, research and prototypes anywhere else in the project are fine)")
+        return True, ""
     if event.stage == "idle":
         if not event.research or event.tool in READ_TOOLS or event.tool == "Bash" or where.path is None or not where.inside:
             return True, ""
@@ -147,6 +167,9 @@ def _judge(event: Event, where: Target, designs: str) -> tuple[bool, str]:
     in_designs = where.path.startswith(designs + "/")
     if event.stage == "plan" and not in_designs:
         return False, "planning writes only designs (inner layers and decisions), no code"
+    if event.stage == "build" and _is_python_test(where.path):
+        return False, ("tests are scenarios in the design (" + designs + "/<flow>.feature), not Python tests; "
+                       "if a behavior needs a test, say which scenario the design should get")
     if event.stage == "build" and in_designs and "/" not in where.path[len(designs) + 1:]:
         return False, "that is the user's own design layer; only they change it"
     if event.stage == "verify" and not _is_check(where.path, event):
@@ -169,6 +192,7 @@ def deny(event: Event, where: Target, why: str, designs: str) -> Verdict:
         "build": f"While building, change the code"
                  + ("; the checks belong to the verifier" if event.isolate else ", rule definitions and tests")
                  + f"; leave {designs}/*.mmd to the user and say in your final message if the design looks wrong.",
+        "design": f"Keep the design current in {designs}/*.mmd and notes in notes/; tell the user to press Build when it's ready.",
         "idle": "To design, run `esp plan` (or edit the design in the studio); to build, `esp build`. "
                 "Write findings to a notes file meanwhile.",
         "verify": "While verifying, write the checks from the design and the interface (`esp interface`); do not read the code.",

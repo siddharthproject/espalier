@@ -168,6 +168,12 @@ class _Handler(BaseHTTPRequestHandler):
                 from espalier import credentials
                 self._json({a: agent_status(a) for a in ("claude", "codex", "handoff")} | {"keys": credentials.connected()})
                 return
+            if parts[:2] == ["api", "talk"]:  # a design or build conversation with the project's agent
+                if self.app.project is None:
+                    self._json({"error": "open a project first"}, HTTPStatus.CONFLICT)
+                    return
+                self._json(self.app.project.conversation(str(body.get("stage") or "design"), resume=bool(body.get("resume"))))
+                return
             if parts[:2] == ["api", "term"]:  # the studio's terminal: works with or without a project open
                 from espalier import terminal
                 op = parts[2] if len(parts) > 2 else ""
@@ -198,6 +204,8 @@ class _Handler(BaseHTTPRequestHandler):
                 case ["api", "flow", flow, "text"]:
                     p.save_draft(flow, body["text"], note="edit text")
                     result = {"changes": p.changes(flow)}
+                case ["api", "flow", flow, "feature"]:
+                    result = {"file": p.save_feature(flow, str(body.get("text") or ""))}
                 case ["api", "flow", flow, "edit"]:
                     op = body.pop("op")
                     result = {"changes": p.edit(flow, op, **body)}

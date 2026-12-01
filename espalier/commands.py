@@ -38,6 +38,7 @@ from __future__ import annotations
 import re
 import argparse
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -99,6 +100,15 @@ def _print_next(project: Project) -> int:
 
 
 def _run(args: argparse.Namespace) -> int:
+    if args.command in ("design", "talk"):
+        project = Project(_find_root(Path(args.project)))
+        talk = project.conversation("build" if getattr(args, "build", False) else "design", resume=args.resume)
+        if not talk["command"]:
+            print(f"With your own agent, give it this to start the conversation ({talk['prompt_file']}):\n\n{talk['prompt']}")
+            return 0
+        print(f"Starting a {talk['stage']} conversation with {talk['agent']} in {project.root.name}…")
+        os.chdir(project.root)
+        os.execvp("sh", ["sh", "-c", talk["command"]])
     if args.command == "next":
         return _print_next(Project(_find_root(Path(args.project))))
     if args.command == "import":
@@ -413,6 +423,9 @@ def _parser() -> argparse.ArgumentParser:
     p.add_argument("--entry", help="the function the flow starts at (default: the one the tests use most)")
     p.add_argument("--flow", help="name of the flow (default: the entry's module)")
     p.add_argument("--yes", action="store_true", help="write it (without --yes it only shows what it would do)")
+    p = sub.add_parser("design", help="design with your agent, in conversation: research, discuss, and keep the design current")
+    p.add_argument("--resume", "--continue", dest="resume", action="store_true", help="pick up the last conversation")
+    p.add_argument("--build", action="store_true", help="a build conversation instead: the agent builds while you watch")
     sub.add_parser("next", help="where the project stands (Research → Design → Build → Compile → Version) and the next step")
     p = sub.add_parser("init", help="start a project in this folder (for a folder with code, use `esp import`)")
     p.add_argument("dir", nargs="?", default=".")

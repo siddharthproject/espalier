@@ -5,6 +5,8 @@
 %% rule: while planning, writes outside the design folder are denied, and so are shell commands
 %% rule: while building, edits to your own layer (the top-level designs) are denied
 %% rule: while building with isolation on, the checks cannot be changed
+%% rule: while building or designing, Python test files are not written: tests are scenarios in the design
+%% rule: while designing in conversation, everything is allowed except writing the project's code, checks or Python tests, writing outside the project, and writing Espalier's own state
 %% rule: while verifying, only the checks can be written, the code cannot be read, and shell commands are denied
 %% rule: writes outside the project, or to Espalier's own state, are denied while a plan, build or verification runs
 %% rule deny: a denial says why, in words the agent can act on

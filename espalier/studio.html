@@ -495,17 +495,72 @@ function renderDesignTab(t){
   const sel = selected && d.steps.find(s=>s.id===selected);
   bar.innerHTML = `<div class="crumbs">${crumbsFor(d.name)}${sel?` › <b>${esc(sel.label)}</b>`:""} <span class="muted">· ${esc(d.file||"")}${d.layer?` · inner layer (${esc(d.summary)})`:" · your design"}</span></div>
     <span class="lens" title="What to show on the diagram">${[["check","✓ compiled","fill: last compile result"],["origin","◐ who decided","border: who decided it"],["draft","± draft","dashes: not built yet"]].map(([k,l,tip])=>`<button data-lens="${k}" class="${lens[k]?"on":""}" title="${tip}">${l}</button>`).join("")}</span>
-    <span class="seg">${[["diagram","Diagram"],["split","Split"],["text","Text"]].map(([k,l])=>`<button data-mode="${k}" class="${editMode===k?"on":""}">${l}</button>`).join("")}</span>`;
+    <span class="seg">${[["diagram","Diagram"],["split","Split"],["text","Text"]].concat(d.layer?[]:[["scenarios","Scenarios"]]).map(([k,l])=>`<button data-mode="${k}" class="${editMode===k?"on":""}">${l}</button>`).join("")}</span>`;
   bar.querySelectorAll("a[data-crumb]").forEach(a=>a.onclick=()=>openDesign(a.dataset.crumb));
   bar.querySelectorAll("button[data-lens]").forEach(b=>b.onclick=()=>{ lens[b.dataset.lens]=!lens[b.dataset.lens]; store.set("lens",lens); renderEditor(); });
   bar.querySelectorAll("button[data-mode]").forEach(b=>b.onclick=()=>{ editMode=b.dataset.mode; store.set("editMode",editMode); renderEditor(); });
   const textPane = `<div class="textwrap"><textarea class="src" id="srctext" spellcheck="false"></textarea><div class="bar row"><button class="primary" id="savetext">Save</button><span class="small muted">Mermaid flowchart. Rules: <code>%% rule step_id: …</code> · decisions: <code>%% decision step: topic = choice (stated)</code></span></div></div>`;
+  if(editMode==="scenarios" && !d.layer){ renderScenarios(d, content); return; }
   if(editMode==="text") content.innerHTML = textPane;
   else if(editMode==="split") content.innerHTML = `<div class="split"><div class="canvas" id="canvas"></div><div>${textPane}</div></div>`;
   else content.innerHTML = `<div class="canvas" id="canvas"></div>`;
   if($("srctext")){ $("srctext").value = d.text; $("savetext").onclick = ()=>act(()=>api(`/api/flow/${d.name}/text`,{text:$("srctext").value}), "Saved to the draft");
     $("srctext").addEventListener("keydown", e=>{ if((e.metaKey||e.ctrlKey) && e.key==="s"){ e.preventDefault(); $("savetext").click(); } }); }
   if($("canvas")) drawDesign(d, $("canvas"));
+}
+
+// ---- scenarios (BDD, Gherkin): edit them visually or as text ---------------------------------
+let scenMode = store.get("scenMode", "visual");
+const KW = ["Given","When","Then","And","But"];
+function parseGherkin(text){
+  const out = {feature:"", scenarios:[]}; let cur = null, tags = [];
+  for(const raw of (text||"").split("\n")){ const line = raw.trim(); if(!line || line.startsWith("#")) continue;
+    if(line.startsWith("@")){ tags = tags.concat(line.split(/\s+/)); continue; }
+    let m;
+    if((m = line.match(/^Feature:\s*(.*)$/))){ out.feature = m[1]; continue; }
+    if((m = line.match(/^Scenario(?: Outline)?:\s*(.*)$/))){ cur = {name:m[1], tags, steps:[]}; tags = []; out.scenarios.push(cur); continue; }
+    if((m = line.match(/^(Given|When|Then|And|But)\s+(.*)$/)) && cur){ cur.steps.push({kw:m[1], text:m[2]}); continue; }
+    if(cur) cur.steps.push({kw:"And", text:line});
+  }
+  return out;
+}
+function writeGherkin(g, flow){
+  const lines = [`Feature: ${g.feature || flow}`, ""];
+  for(const sc of g.scenarios){ if(sc.tags?.length) lines.push("  " + sc.tags.join(" "));
+    lines.push(`  Scenario: ${sc.name || "untitled"}`); for(const st of sc.steps) if(st.text.trim()) lines.push(`    ${st.kw} ${st.text.trim()}`); lines.push(""); }
+  return lines.join("\n");
+}
+function renderScenarios(d, content, kept){
+  const g = kept || parseGherkin(d.feature); if(!d.feature && !kept) g.feature = d.name;
+  const boxes = d.steps.map(s=>s.label);
+  const save = text => act(()=>api(`/api/flow/${d.name}/feature`, {text}), r=>`Saved ${r.file}`);
+  const toggle = `<span class="seg" style="margin-left:auto">${[["visual","Visual"],["text","Text"]].map(([k,l])=>`<button data-sm="${k}" class="${scenMode===k?"on":""}">${l}</button>`).join("")}</span>`;
+  const intro = `<div class="row" style="gap:10px;align-items:center;margin-bottom:10px"><div><b>Scenarios</b> <span class="small muted">· design/${esc(d.name)}.feature · examples of how ${esc(d.name.replace(/_/g," "))} must behave. The compiler runs them on every compile.</span></div>${toggle}</div>`;
+  if(scenMode==="text"){
+    content.innerHTML = `<div style="padding:12px 16px">${intro}<textarea class="src" id="feattext" spellcheck="false" style="min-height:52vh;width:100%">${esc(kept ? writeGherkin(kept, d.name) : d.feature || writeGherkin({feature:d.name, scenarios:[]}, d.name))}</textarea>
+      <div class="row" style="margin-top:8px"><button class="primary" id="featsave">Save</button><span class="small muted">Gherkin: <code>Scenario:</code> then <code>Given / When / Then</code> lines. Then lines can say <code>"Box" ran</code>, <code>"Box" takes "arrow"</code>, <code>it succeeds</code>.</span></div></div>`;
+    $("featsave").onclick = ()=>save($("feattext").value);
+  } else {
+    content.innerHTML = `<div style="padding:12px 16px;max-width:900px">${intro}
+      ${g.scenarios.map((sc,i)=>`<div class="agentcard" style="margin-bottom:10px" data-sc="${i}">
+        <div class="row"><b class="small">Scenario</b><input class="grow" data-scname value="${esc(sc.name)}" placeholder="what this example shows, e.g. no name greets the world"><button class="x" data-scdel title="Remove this scenario">✕</button></div>
+        ${sc.steps.map((st,j)=>`<div class="row" data-st="${j}"><select data-kw>${KW.map(k=>`<option ${k===st.kw?"selected":""}>${k}</option>`).join("")}</select>
+          <input class="grow" data-txt value="${esc(st.text)}" list="stephints"><button class="x" data-up title="Move up">↑</button><button class="x" data-stdel title="Remove">✕</button></div>`).join("")}
+        <div class="row"><a class="small" data-stadd>+ add a step</a></div></div>`).join("") || `<div class="small muted" style="margin:8px 0 14px">No scenarios yet. Add one: an example input and what must happen. Or ask your agent to write them while you design.</div>`}
+      <div class="row"><button id="scadd">+ Add a scenario</button><span class="grow"></span><button class="primary" id="scsave">Save scenarios</button></div>
+      <datalist id="stephints">${boxes.flatMap(b=>[`"${b}" ran`, `"${b}" did not run`]).concat(["it succeeds", 'it fails with "…"']).map(h=>`<option value="${esc(h)}">`).join("")}</datalist></div>`;
+    const read = ()=>{ g.scenarios = [...content.querySelectorAll("[data-sc]")].map((el,i)=>({name: el.querySelector("[data-scname]").value, tags: g.scenarios[i]?.tags||[],
+      steps: [...el.querySelectorAll("[data-st]")].map(r=>({kw:r.querySelector("[data-kw]").value, text:r.querySelector("[data-txt]").value}))})); };
+    const redraw = ()=>renderScenarios(d, content, g);  // keep unsaved rows (even empty ones) while editing
+    content.querySelectorAll("[data-sc]").forEach((el,i)=>{
+      el.querySelector("[data-scdel]").onclick = ()=>{ read(); g.scenarios.splice(i,1); redraw(); };
+      el.querySelector("[data-stadd]").onclick = ()=>{ read(); const n = g.scenarios[i].steps.length; g.scenarios[i].steps.push({kw: n===0?"Given":n===1?"When":"Then", text:""}); redraw(); };
+      el.querySelectorAll("[data-st]").forEach((r,j)=>{ r.querySelector("[data-stdel]").onclick = ()=>{ read(); g.scenarios[i].steps.splice(j,1); redraw(); };
+        r.querySelector("[data-up]").onclick = ()=>{ read(); if(j){ const st = g.scenarios[i].steps; [st[j-1], st[j]] = [st[j], st[j-1]]; redraw(); } }; }); });
+    $("scadd").onclick = ()=>{ read(); g.scenarios.push({name:"", tags:[], steps:[{kw:"Given", text:""},{kw:"When", text:""},{kw:"Then", text:""}]}); redraw(); };
+    $("scsave").onclick = ()=>{ read(); save(writeGherkin(g, d.name)); };
+  }
+  content.querySelectorAll("[data-sm]").forEach(b=>b.onclick=()=>{ scenMode = b.dataset.sm; store.set("scenMode", scenMode); renderScenarios(d, content); });
 }
 
 function palette(){ const dark = document.documentElement.dataset.theme==="dark" || (!document.documentElement.dataset.theme && matchMedia("(prefers-color-scheme: dark)").matches);
@@ -550,7 +605,7 @@ function legendFor(d){
 function drawDesign(d, el){
   const legend = $("legend");
   if(d.error){ el.innerHTML = `<div class="empty">This design has an error:<br><code>${esc(d.error)}</code><br>Fix it in Text, or Undo.</div>`; return; }
-  if(!d.steps.length){ el.innerHTML = `<div class="empty">No steps yet. Add one in the inspector on the right, or press <kbd>⌘K</kbd> and describe the flow.</div>`; return; }
+  if(!d.steps.length){ el.innerHTML = startCard(d.name); wireStartCard(el, d.name); return; }
   legend.style.display = ""; legend.innerHTML = legendFor(d);
   const seq = ++renderSeq;
   mermaid.render("m"+seq, designSource(d)).then(({svg})=>{
@@ -708,7 +763,7 @@ function welcomeHtml(inProject){
       <div class="muted">Every project here has a design: the steps it takes and the rules each step keeps. Code is written against it, and compiling verifies that the code does what the design says.</div></div></div>
     <h3>Start here</h3>
     <div class="doors">
-      <div class="door" tabindex="0" data-w="new"><span class="i">✏️</span><b>New project</b><span class="small">Say in a few words what it should do. Espalier drafts the steps; you change them until they're right, then build.</span></div>
+      <div class="door" tabindex="0" data-w="new"><span class="i">✏️</span><b>New project</b><span class="small">Design it with your agent: research and talk it through, and the design (flows and scenarios) takes shape as you agree. Then build.</span></div>
       <div class="door" tabindex="0" data-w="import"><span class="i">⤵︎</span><b>Bring in existing code</b><span class="small">A project built elsewhere. Espalier reads the code and writes its design, adds a one-line marker above each function (so each step can be found), and runs your own tests as the cases. Its tests must still pass, or nothing is changed.</span></div>
       <div class="door" tabindex="0" data-w="open"><span class="i">📂</span><b>Open a project</b><span class="small">One you've used with Espalier before.</span></div>
     </div>
@@ -720,8 +775,8 @@ function welcomeHtml(inProject){
       <h3>How every project goes</h3>
       <div class="life">
         <b>1 · Research</b><span>Explore the problem and take notes. Nothing is designed or built yet, and that's fine. <span class="muted">(optional)</span></span>
-        <b>2 · Design</b><span>Say what it should do in words, or draw the steps. Each step can carry rules ("never refunds more than was paid"). Change it until it's right.</span>
-        <b>3 · Build</b><span>An agent writes the code against the design (or you do). Each step becomes one marked function.</span>
+        <b>2 · Design</b><span>Work it out with your agent in conversation, or edit it yourself. The design is a Mermaid flow (steps, and rules like "never refunds more than was paid") plus Gherkin scenarios. Change it until it's right.</span>
+        <b>3 · Build</b><span>Espalier writes the code skeleton from the design; your agent fills it in, held to the design (or you do). Each step is one marked function.</span>
         <b>4 · Compile</b><span>Espalier runs the code and verifies every step against its rules. Same code, same verdict, every time.</span>
         <b>5 · Version</b><span>Record what compiles. To change anything later, change the design and go round again.</span>
       </div>
@@ -748,14 +803,17 @@ function renderJourney(){
   if(!L){ el.innerHTML = ""; return; }
   const n = L.next, marks = {done:"✓", now:"", later:"", optional:""};
   el.innerHTML = L.stages.map((st,i)=>`<span class="jstep ${st.state}" title="${esc(st.summary)}"><span class="d">${marks[st.state] || (i+1)}</span>${esc(st.title)}</span>`).join('<span class="jarrow">→</span>')
-    + `<span class="jnext"><span class="why" title="${esc(n.why)}">${esc(n.why)}</span>${n.action==="build"?`<a id="jself" title="One function per step, ready to fill in">or write it yourself</a>`:""}<button class="primary" id="jgo">${esc(n.label)}</button></span>`;
+    + `<span class="jnext"><span class="why" title="${esc(n.why)}">${esc(n.why)}</span>${n.action==="build"?`<a id="jwatch" title="The agent builds in the terminal; you can talk to it">build with ${esc(agentName())}, watching</a><a id="jself" title="One function per step, ready to fill in">or write it yourself</a>`:""}${["design","talk","describe"].includes(n.stage)||n.action==="talk"?`<a id="jtalk">talk to ${esc(agentName())}</a>`:""}<button class="primary" id="jgo">${esc(n.label)}</button></span>`;
   $("jgo").onclick = ()=>journeyAction(n);
   if($("jself")) $("jself").onclick = ()=>journeyAction({action:"scaffold"});
+  if($("jwatch")) $("jwatch").onclick = ()=>openTalk("build", false);
+  if($("jtalk") && n.action!=="talk") $("jtalk").onclick = ()=>openTalk("design", true); else if($("jtalk")) $("jtalk").remove();
 }
 function journeyAction(n){
   const flow = S.flows[0]?.name;
   if(n.action==="describe") return openDescribe(flow);
   if(n.action==="connect") return openConnect();
+  if(n.action==="talk") return openTalk("design", n.label==="Continue designing");
   if(n.action==="questions"){ side = "questions"; store.set("side", side); return render(); }
   if(n.action==="build") return startBuild();
   if(n.action==="compile") return compileAll();
@@ -784,6 +842,50 @@ function openDescribe(flow){
       toast(r.new?.length ? `Drafted: ${r.new.slice(0,4).join("; ")}${r.new.length>4?"…":""}` : "The design didn't change.", 8000); }
     catch(e){ $("dlgok").disabled = false;
       $("descmsg").innerHTML = `<div class="dlgmsg bad">Couldn't draft it: ${esc(e.message)} <a onclick="closeDialog();openConnect()">Connect an agent…</a><br>You can add the steps yourself: click the design, then type a step's name under “Add a step” in the panel on the right.</div>`; } };
+}
+// ---- an empty design: start right where you're looking ---------------------------------------
+function agentName(){ return {claude:"Claude Code", codex:"Codex", handoff:"your agent"}[S?.config?.agent||"claude"] || "your agent"; }
+async function openTalk(stage, resume){
+  if(S.agent_status?.ok===false && (S.config?.agent||"claude")!=="handoff")
+    return openConnect(`To ${stage==="build"?"build":"design"} together, connect an agent first.`);
+  let t; try{ t = await api("/api/talk", {stage, resume: !!resume}); }catch(e){ return toast(e.message, 8000); }
+  if(!t.command){  // hand-off: give your own agent the opening
+    $("dlgtitle").textContent = stage==="build" ? "Build with your own agent" : "Design with your own agent";
+    $("dlgbody").innerHTML = `<div class="small">Give your agent this to start (it's also in <code>${esc(t.prompt_file)}</code>). The canvas updates as it edits the design.</div><div class="preview">${esc(t.prompt)}</div>`;
+    $("dlgfoot").innerHTML = `<span class="grow"></span><button id="tcopy">Copy</button><button class="primary" id="dlgcancel">Done</button>`;
+    $("dlg").classList.add("on"); $("dlgcancel").onclick = closeDialog;
+    $("tcopy").onclick = ()=>navigator.clipboard?.writeText(t.prompt).then(()=>toast("Copied")).catch(()=>toast("Select the text and copy it"));
+    return;
+  }
+  const tall = Math.round(window.innerHeight * 0.55);  // a conversation needs room: open the terminal tall
+  if(parseInt(getComputedStyle(document.documentElement).getPropertyValue("--panel-h")) < tall)
+    document.documentElement.style.setProperty("--panel-h", tall + "px");
+  openTerminal(t.command);
+  toast(stage==="build" ? `${agentName()} is building in the terminal below. Talk to it there; it compiles before it stops.`
+    : `${agentName()} is in the terminal below. Talk it through; the design on the canvas updates as you agree on things. Press Build when it's ready.`, 12000);
+}
+function startCard(flow){
+  const talked = S.lifecycle?.next?.label === "Continue designing";
+  return `<div style="max-width:640px;margin:48px auto;padding:0 20px;display:grid;gap:16px">
+    <div><div style="font-size:20px;font-weight:600">Design ${esc(flow.replace(/_/g," "))} with ${esc(agentName())}</div>
+      <div class="muted" style="margin-top:6px;line-height:1.5">Talk it through, the way you'd work with a colleague: research, ask questions, try ideas.
+        The agent keeps this design up to date as you agree on things, so you'll see the steps and their rules appear here.
+        When it looks right, press Build.</div></div>
+    <div class="row" style="gap:10px"><button class="primary" id="starttalk">${talked ? "Continue the design conversation" : `Start designing with ${esc(agentName())}`}</button>
+      ${talked ? `<a id="startnew">start a new conversation</a>` : ""}
+      ${S.agent_status?.ok===false ? `<span class="small muted">needs an agent: <a id="startconnect">connect one</a></span>` : ""}</div>
+    <div style="border-top:1px solid var(--line);padding-top:14px"><div class="small" style="margin-bottom:6px"><b>Or add the steps yourself</b>, one at a time, in order:</div>
+      <div class="row"><input id="startstep" class="grow" placeholder="First step, e.g. Read the name"><button id="startadd">Add step</button></div></div>
+  </div>`;
+}
+function wireStartCard(el, flow){
+  el.querySelector("#startconnect")?.addEventListener("click", ()=>openConnect());
+  const talked = S.lifecycle?.next?.label === "Continue designing";
+  el.querySelector("#starttalk").onclick = ()=>openTalk("design", talked);
+  el.querySelector("#startnew")?.addEventListener("click", ()=>openTalk("design", false));
+  el.querySelector("#startadd").onclick = ()=>{ const l = el.querySelector("#startstep").value.trim(); if(!l) return;
+    act(()=>api(`/api/flow/${flow}/edit`, {op:"add_step", label:l, after:"", decision:false}), "Step added. Add the next one in the panel on the right (“after” the last step)."); };
+  el.querySelector("#startstep").addEventListener("keydown", e=>{ if(e.key==="Enter") el.querySelector("#startadd").click(); });
 }
 function openApprove(){
   $("dlgtitle").textContent = "Record a version";
@@ -1101,6 +1203,11 @@ function renderInspector(){
     $("askgo").onclick = ()=>{ const v=$("askin").value.trim(); if(!v) return; askChange(name, step ? `For the step “${what}” (id ${step}): ${v}` : v); };
     $("askin").addEventListener("keydown", e=>{ if(e.key==="Enter") $("askgo").click(); });
   };
+  if(!selected && !d.steps.length){
+    box.innerHTML = `<h2>Start</h2><div class="sec small">This design has no steps yet. Describe what it should do in the box in the middle, or add the first step there yourself.</div>
+      <div class="sec small muted">Once it has steps you'll see them here: click a step to give it rules (“never returns an empty greeting”) or change it.</div>`;
+    return;
+  }
   if(!selected){
     const c = d.check;
     box.innerHTML = `<h2>${d.layer?"Inner layer":"Flow"}</h2><div class="sec"><div><b>${esc(d.layer?d.box:d.name)}</b></div>

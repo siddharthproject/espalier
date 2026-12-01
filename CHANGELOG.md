@@ -3,6 +3,39 @@
 What changed in Espalier, newest first. Each entry says what you can now do, and the compiler idea it
 comes from where there is one.
 
+## 2026-12-01 · Design and build with your agent, held to the design
+
+### Added
+- **Design in conversation.** "Start designing with Claude Code" (or Codex) opens a live session with your agent in
+  the studio's terminal, in the project folder: research, talk it through, try ideas. The agent knows the project and
+  the design formats and keeps the design current as you agree on things; the canvas updates as it does. Resume it
+  any time ("Continue designing", `esp design --resume`). With your own agent, Espalier gives you the opening prompt.
+- **The design artifact is two standard formats:** Mermaid flows (`design/<flow>.mmd`, rules as `%%` lines) and
+  Gherkin scenarios (`design/<flow>.feature`). A design turn can't end until both parse.
+- **Scenarios view** for each flow: edit its Gherkin visually (scenario cards with Given/When/Then rows) or as text.
+  Saved only if it parses.
+- **Build from Espalier's skeleton.** Before any agent builds, Espalier writes the code skeleton from the design
+  (every step's function with its @node marker, every decision's choose(...), each step's rules); the agent fills in
+  the bodies and is told not to add, remove or rename markers. "Build with Claude Code, watching" runs the build as a
+  live session; Build still runs it in the background.
+- `esp design` / `esp design --resume` / `esp design --build` start these conversations from a terminal.
+
+### Changed
+- Tests are scenarios: while designing or building, agents can't write Python test files (`test_*.py`, `tests/`);
+  they write scenarios in the design and step definitions in `checks/steps.py`.
+- While designing, the agent can do anything except write the project's code, checks or Python tests.
+- After a recorded version, the next step is "Change the design", then build again: the loop.
+- Build refuses an empty design, and an empty design no longer shows Build or Compile as done.
+
+### Fixed
+- The hook commands accepted only the plan and build stages, so the verify stage's hooks (and the new design stage's)
+  would have crashed, and a crashed hook blocks the agent. They accept every stage now, with a test that runs them.
+
+### Verified for real
+- With Claude Code signed in: a description in words became a five-step design with rules, a background build wrote
+  the code against it, and it compiled. The design conversation launches Claude Code in the studio's terminal.
+  A full design conversation and a watched build have not yet been taken end to end.
+
 ## 2026-12-01 · Connect an agent, and a terminal in the studio
 
 ### Added

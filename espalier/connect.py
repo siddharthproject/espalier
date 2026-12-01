@@ -94,6 +94,8 @@ def run_stop_check(stage: str, root: Path) -> int:
             problems = []
         except (DesignError, WorkspaceError) as exc:
             problems = [str(exc)]
+    elif stage == "design":  # a design turn ends only on designs in the standard formats
+        problems = project.design_format_problems()
     elif stage == "verify":
         problems = project.verify_gaps()  # whether the checks are complete, never how the code behaves under them
         summary = ProjectBackend(project).check(None)
@@ -104,7 +106,8 @@ def run_stop_check(stage: str, root: Path) -> int:
     if _attempts(payload, bump=True) > MAX_STOP_ATTEMPTS:
         print(f"Espalier: still failing after {MAX_STOP_ATTEMPTS} attempts; stopping anyway.", file=sys.stderr)
         return 0
-    what = {"plan": "The designs do not parse", "verify": "The checks are not complete yet"}.get(
+    what = {"plan": "The designs do not parse", "verify": "The checks are not complete yet",
+            "design": "The design files aren't in the standard formats yet (Mermaid for flows, Gherkin for scenarios)"}.get(
         stage, "The code does not match its design yet")
     print(f"{what}. Fix these, then finish again (or say in your final message why you can't):\n"
           + "\n".join(f"- {p}" for p in problems[:30]), file=sys.stderr)
@@ -183,7 +186,7 @@ def main(argv: list[str]) -> int:
         p = sub.add_parser(name)
         p.add_argument("--root", default=".")
         if name != "mcp":
-            p.add_argument("--stage", default="auto", choices=["plan", "build", "auto"])
+            p.add_argument("--stage", default="auto", choices=["plan", "build", "verify", "design", "idle", "auto"])
         if name == "guard":
             p.add_argument("--designs", default="design")
     args = parser.parse_args(argv)

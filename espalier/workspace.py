@@ -613,6 +613,94 @@ class Project:
         with (self.state / "build" / "log.txt").open("a") as fh:
             fh.write(text.rstrip("\n") + "\n")
 
+    def conversation(self, stage: str = "design", resume: bool = False, agent: str | None = None) -> dict[str, Any]:
+        """A live conversation with the project's agent, for designing or for building.
+
+        Designing: the agent is fully itself (web, shell, files, its own tools and memory of the conversation),
+        knows the project and Espalier's design format, and keeps the design file current as you agree on things.
+        The one fence is that the project's code and checks wait until you build. Building: the same agent, working
+        to the build brief, compiling until it compiles. Returns the command to run in a terminal in the project."""
+        from espalier.agents.agent_run import write_contract
+        if stage not in ("design", "build"):
+            raise WorkspaceError("a conversation is for designing or building")
+        agent = agent or str(self.config.get("agent") or "claude")
+        designs = self.config["designs"].rstrip("/")
+        write_contract(str(self.root), designs)
+        chat = self.state / "chat"
+        chat.mkdir(parents=True, exist_ok=True)
+        if stage == "build":
+            if not any(self.draft(f).labels for f in self.flows()):
+                raise WorkspaceError("there's nothing to build yet: the design has no steps")
+            self.scaffold()  # the skeleton comes from the design, not from the agent
+            self.write_brief(None)
+        flows = self.flows()
+        prompt = (_DESIGN_TALK if stage == "design" else _BUILD_TALK).format(
+            root=self.root, flows=", ".join(f"{designs}/{f}.mmd" for f in flows) or f"{designs}/main.mmd",
+            code=self.config["code"], brief=(self.state / "build" / "brief.md").relative_to(self.root),
+            notes=str(self.config.get("notes") or "notes"),
+            words=(self.brief_path().read_text().strip() if self.brief_path().exists() else "(not written down yet)"))
+        (chat / f"{stage}-prompt.md").write_text(prompt)
+        python = self.config.get("python") or sys.executable
+        rel = lambda p: shlex.quote(str(p.relative_to(self.root)))  # noqa: E731
+        if agent == "claude":
+            esp = f"{shlex.quote(python)} -m espalier"
+            hooks: dict[str, Any] = {"PreToolUse": [{"matcher": "Write|Edit|MultiEdit|NotebookEdit",
+                                                     "hooks": [{"type": "command", "command":
+                                                                f"{esp} guard --stage {stage} --root {shlex.quote(str(self.root))} --designs {designs}"}]}]}
+            hooks["Stop"] = [{"hooks": [{"type": "command",  # build: it must compile; design: it must parse
+                                          "command": f"{esp} stop-compile --stage {stage} --root {shlex.quote(str(self.root))}"}]}]
+            (chat / f"{stage}-settings.json").write_text(json.dumps({"hooks": hooks}, indent=2))
+            (chat / "mcp.json").write_text(json.dumps({"mcpServers": {"espalier": {
+                "command": python, "args": ["-m", "espalier", "mcp", "--root", str(self.root)]}}}, indent=2))
+            base = (f"claude --settings {rel(chat / f'{stage}-settings.json')} --mcp-config {rel(chat / 'mcp.json')} "
+                    f"--append-system-prompt \"$(cat {rel(chat / f'{stage}-prompt.md')})\"")
+            opener = "Let's design this together. Start by telling me what you know so far and asking what you need." \
+                if stage == "design" else f"Build the design now: follow {self.state.name}/build/brief.md, and compile until it compiles."
+            command = f"{base} --continue" if resume else f"{base} {shlex.quote(opener)}"
+        elif agent == "codex":
+            command = "codex resume --last" if resume else f"codex --sandbox workspace-write \"$(cat {rel(chat / f'{stage}-prompt.md')})\""
+        else:
+            command = ""
+        return {"stage": stage, "agent": agent, "command": command, "prompt": prompt,
+                "prompt_file": str((chat / f"{stage}-prompt.md").relative_to(self.root))}
+
+    def save_feature(self, flow: str, text: str) -> str:
+        """Save a flow's scenarios (design/<flow>.feature, Gherkin). They must parse, or nothing is written."""
+        from espalier.scenarios import parse_feature
+        path = self.design_path(flow).with_suffix(".feature")
+        if text.strip():
+            try:
+                found = parse_feature(text, str(path))
+            except Exception as exc:  # noqa: BLE001
+                raise WorkspaceError(f"that isn't valid Gherkin: {exc}") from None
+            if not found:
+                raise WorkspaceError("no scenarios found: start with `Feature: <name>`, then `Scenario: <what>` and "
+                                     "Given / When / Then lines")
+            path.write_text(text.rstrip() + "\n")
+        elif path.exists():
+            path.unlink()
+        return str(path.relative_to(self.root))
+
+    def design_format_problems(self) -> list[str]:
+        """Every design file must be in the standard formats: Mermaid flowcharts with Espalier's comment lines,
+        and Gherkin scenarios. Returned as problems a design turn has to fix before it ends."""
+        from espalier.scenarios import parse_feature
+        problems: list[str] = []
+        for flow in self.flows():
+            for name in [flow, *self._safe(lambda: self.layers(flow), [])]:
+                try:
+                    self.draft(name)
+                except (DesignError, WorkspaceError) as exc:
+                    problems.append(f"{self.design_path(name).relative_to(self.root)} isn't a valid design: {exc}")
+        folder = self.root / self.config["designs"]
+        for feature in sorted(folder.rglob("*.feature")) if folder.exists() else []:
+            try:
+                if not parse_feature(feature.read_text(), str(feature)):
+                    problems.append(f"{feature.relative_to(self.root)} has no scenarios (Feature: …, then Scenario: … with Given/When/Then)")
+            except Exception as exc:  # noqa: BLE001
+                problems.append(f"{feature.relative_to(self.root)} isn't valid Gherkin: {exc}")
+        return problems
+
     def set_config(self, **changes: Any) -> dict[str, Any]:
         """Change settings in espalier.json, keeping everything else in it as it is."""
         path = self.root / CONFIG_FILE
@@ -652,7 +740,7 @@ class Project:
             elif d.labels:
                 missing += d.node_ids
         checks = {f: self.last_check(f) for f in flows}
-        compiled = bool(flows) and all((c or {}).get("passed") for c in checks.values())
+        compiled = bool(flows) and steps > 0 and all((c or {}).get("passed") for c in checks.values())
         stale = [f for f in flows if checks.get(f) and (self.state / "receipts" / f / "cache.json").exists()
                  and json.loads((self.state / "receipts" / f / "cache.json").read_text()).get("key") != self.inputs_key(f)]
         versions = self.versions()
@@ -675,7 +763,7 @@ class Project:
             stage("compile", "Compile", "done" if compiled and not stale else "later",
                   "compiles" if compiled and not stale else "out of date: something changed" if stale else
                   "doesn't compile yet" if any(checks.values()) else "not compiled yet"),
-            stage("version", "Version", "done" if versions and not pending and not changed else "later",
+            stage("version", "Version", "done" if steps and versions and not pending and not changed else "later",
                   f"v{versions[-1].number} recorded" + (f"; {sum(len(c) for c in pending.values()) + len(changed)} change(s) since"
                                                          if pending or changed else "")
                   if versions else "no version yet"),
@@ -700,9 +788,10 @@ class Project:
                        "no model is signed in (run `claude` once to sign in), so add the steps yourself", "draw",
                        'esp add-step "the first thing it does"')
         elif not steps:
-            step = nxt("design", "Describe what it should do",
-                       "the design is empty: say in words what it should do and Espalier drafts the steps (or draw them)",
-                       "describe", f'esp ask "what it should do" --flow {first}')
+            talked = (self.state / "chat" / "design-prompt.md").exists()
+            step = nxt("design", "Continue designing" if talked else "Design it with your agent",
+                       "research and talk it through with your agent; it keeps the design current as you agree on things",
+                       "talk", "esp design --resume" if talked else "esp design")
         elif questions:
             step = nxt("design", "Answer the design's questions", f"{questions} decision(s) are waiting for you", "questions", "esp questions")
         elif steps and not missing and (stubs := self._unwritten_stubs()):
@@ -721,10 +810,8 @@ class Project:
             step = nxt("version", "Record a version", "it compiles: record this state so you can come back to it", "approve",
                        "esp approve")
         else:
-            step = nxt("done", "Change something", "everything is built, compiled and recorded. Edit the code or the "
-                       "design, then run `esp` again: it says when to compile and record",
-                       "describe" if self.model_ok() else "draw",
-                       'esp ask "the change"   (or edit a file)' if self.model_ok() else 'edit a file, or: esp add-step "..."')
+            step = nxt("done", "Change the design", "everything is built, compiled and recorded. To change what it does, "
+                       "change the design with your agent, then build again", "talk", "esp design --resume")
         for s in stages:
             if s["key"] == step["stage"]:
                 s["state"] = "now"
@@ -747,6 +834,9 @@ class Project:
             raise WorkspaceError("a build is already running")
         if self.plan_state().get("status") in ("running", "waiting_for_agent"):
             raise WorkspaceError("a plan is in progress; compile it (`esp plan --compile`) before building")
+        if not any(self.draft(f).labels for f in self.flows()):
+            raise WorkspaceError("there's nothing to build yet: the design has no steps. Describe what it should do "
+                                 "(or add the first step), then build")
         questions = self.questions()
         if questions:
             listed = "; ".join(f"{q['where']}: {q['topic']}?" for q in questions[:5])
@@ -758,6 +848,7 @@ class Project:
         (self.state / "build" / "log.txt").write_text("")
         for leftover in ("problems.md", "attempts.md"):
             (self.state / "build" / leftover).unlink(missing_ok=True)
+        self.scaffold()  # Espalier writes the skeleton from the design: markers, decisions, rules; the agent fills bodies
         brief = self.write_brief(problems=None)
         base = self._git("rev-parse", "HEAD").strip() if self._has_commits() else ""
         self._set_build(status="running", mode=mode, round=1, started_at=_now(), message="", version=None,
@@ -1781,6 +1872,8 @@ class Project:
                     for n in draft.labels
                 ],
                 "flow_rules": draft.rules_for(draft.flow),
+                "feature": (self.design_path(name).with_suffix(".feature").read_text()
+                            if not draft.is_layer and self.design_path(name).with_suffix(".feature").exists() else ""),
                 "flow_decisions": [_decision_json(name, d) for d in draft.decisions_for(None)],
                 "check": check, "error": None,
             }
@@ -2141,6 +2234,56 @@ def _agent_failure(agent: str | int, output: str) -> str:
 
 def _now() -> str:
     return datetime.now(UTC).isoformat(timespec="seconds")
+
+
+_DESIGN_TALK = """You are designing a software project together with the user, in an Espalier project at {root}.
+
+Espalier is a behavior compiler: the design is the source of truth (Mermaid flows with rules), code is written
+against it with @node markers, and compiling verifies the code does what the design says. Right now you are in
+the DESIGN conversation. Work the way you normally would: research freely (read files, search the web, run
+commands, try small prototypes in a scratch folder), ask the user questions, push back, suggest options.
+
+What the user said they want: {words}
+
+Your job in this conversation:
+- Keep the design artifact current as you and the user agree on things: {flows}. Update it whenever a decision is
+  made, so the user sees the design take shape on their canvas. Small, frequent edits beat one big one at the end.
+- Format: first line `%% flow: <name>`; then `flowchart LR`; steps are boxes `id[Label]`, decisions `id{{Label?}}`,
+  arrows `a --> b` or `a -->|yes| b`; ids are lower_snake_case and stable. Behavior rules are lines
+  `%% rule <step_id>: <a verifiable fact about inputs and outputs>` (or `%% rule: ...` for the whole flow).
+  What a step may change: `%% writes <step_id>: <paths>`; effects: `%% does <step_id>: network, files, ...`;
+  checkable rules: `%% check <step_id>: <python expression over inputs, output, before, after>`.
+- Tests are part of the design: write them as BDD scenarios in design/<flow>.feature (Gherkin):
+  `Feature: <flow>`, then `Scenario: <what>` with `Given ... / When ... / Then ...` lines in plain words.
+  Built-in checks you can use in Then lines: "<box>" ran, "<box>" did not run, "<box>" takes "<arrow>",
+  it succeeds, it fails with "<message>". Never write Python tests: the compiler runs these scenarios.
+- Choices the user didn't make go in as decisions: `%% decision <step>: <topic> = <choice> (filled|assumed|open)`.
+  Only the user states things; ask when it changes behavior.
+- Keep research findings in {notes}/ (markdown), so they outlast this conversation.
+- Don't write the project's code ({code}/) or its checks yet: that happens when the user presses Build. A hook will
+  stop you if you try. You can run `esp compile` or the espalier tools to see how the design reads.
+- When the design looks complete and the user agrees, say so and tell them to press Build in the studio
+  (or run `esp build`).
+"""
+
+_BUILD_TALK = """You are building a software project with the user watching, in an Espalier project at {root}.
+
+The design is done: {flows}, with its scenarios in the matching .feature files. Follow the build brief, {brief}:
+it says which @node marker goes on which function and which rules need definitions.
+Stay inside the design. Every function that does a step carries that step's @node marker; don't add behavior
+the design doesn't have (the compiler fails code that runs outside every box, steps the design doesn't have, and
+effects it doesn't list). If the design is missing something you need, stop and tell the user: they change the
+design, then you build again.
+Espalier has already written the code skeleton from the design ({code}/): every step's function with its @node
+marker, every decision's choose(...) call, and each step's rules in its docstring. Fill in the bodies. Don't add,
+remove or rename @node markers or choose(...) calls; helper functions are fine, but each step's work happens in
+its marked function. The compiler checks every marker against the design.
+Tests are the design's scenarios, not Python tests: write step definitions for them in checks/steps.py so they run
+on every compile; don't write test_*.py files (a hook stops you). Talk to the user about anything the design
+doesn't settle. Don't change the user's top-level design.
+Compile with the espalier tools or `esp compile` and fix what it reports; a hook compiles before you stop.
+When it compiles, tell the user to record a version (Record a version in the studio, or `esp approve`).
+"""
 
 
 _EDIT_PROMPT = """You edit software designs written as Mermaid flowcharts for Espalier.

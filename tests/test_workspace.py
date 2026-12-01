@@ -108,8 +108,9 @@ def test_handoff_build_records_version_and_rollback_restores(project: Project):
     assert state.status == "waiting_for_agent"
     assert "price is ten per item" in (project.state / "build" / "brief.md").read_text()
 
-    assert project.finish_build().status == "failed"  # no code yet
-    assert 'no code is annotated @node("orders.price")' in (project.state / "build" / "problems.md").read_text()
+    assert project.finish_build().status == "failed"  # only Espalier's skeleton so far: nothing filled in or run
+    assert '@node("orders.price")' in (project.root / "src" / "orders.py").read_text()  # the skeleton came first
+    assert "nothing was verified" in (project.state / "build" / "problems.md").read_text()
 
     _write_code(project)
     state = project.finish_build()
