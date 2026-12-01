@@ -649,7 +649,7 @@ class Project:
         state = self.build_state()
         for key, value in changes.items():
             setattr(state, key, value)
-        (self.state / "build" / "state.json").write_text(json.dumps(asdict(state), indent=2))
+        _write_atomic(self.state / "build" / "state.json", json.dumps(asdict(state), indent=2))
         return state
 
     def files(self) -> list[str]:
@@ -774,7 +774,7 @@ class Project:
         path = self.root / CONFIG_FILE
         current = json.loads(path.read_text()) if path.exists() else {}
         current.update(changes)
-        path.write_text(json.dumps(current, indent=2) + "\n")
+        _write_atomic(path, json.dumps(current, indent=2) + "\n")
         self.config.update(changes)
         return current
 
@@ -914,7 +914,11 @@ class Project:
         return data
 
     def design_change_mode(self) -> str:
-        return "auto" if self.config.get("design_changes") == "auto" else "ask"
+        try:  # read fresh: a long-lived tool server must see the mode the user just changed in the studio
+            current = json.loads((self.root / CONFIG_FILE).read_text()).get("design_changes")
+        except (OSError, ValueError, AttributeError):
+            current = self.config.get("design_changes")
+        return "auto" if current == "auto" else "ask"
 
     def _request_file(self) -> Path:
         return self.state / "build" / "design-request.json"
@@ -924,9 +928,10 @@ class Project:
 
     def design_request(self) -> dict[str, Any] | None:
         try:
-            return json.loads(self._request_file().read_text())
+            data = json.loads(self._request_file().read_text())
         except (OSError, ValueError):
             return None
+        return data if isinstance(data, dict) and data.get("status") in ("pending", "allowed", "declined") else None
 
     def request_design_change(self, flow: str, reason: str, change: str) -> dict[str, Any]:
         """The builder says the design can't be built as written. With 'auto' it may edit the design now; with
@@ -947,6 +952,8 @@ class Project:
             raise WorkspaceError("there is no design change waiting for an answer")
         request["status"] = "allowed" if allow else "declined"
         self._request_file().write_text(json.dumps(request, indent=2))
+        if not allow:
+            self._grant_file().unlink(missing_ok=True)  # declining after allowing takes the permission back
         if allow:
             self._grant_file().write_text(json.dumps({"flow": request.get("flow"), "at": datetime.now(UTC).isoformat()}))
             self._record_design_change(request["flow"], request["reason"], request["change"], "allowed by the user")
@@ -956,12 +963,11 @@ class Project:
         log = self.state / "build" / "design-changes.md"
         log.parent.mkdir(parents=True, exist_ok=True)
         with log.open("a") as fh:
-            fh.write(f"- {datetime.now(UTC).strftime('%Y-%m-%d %H:%M')} · {flow} · {how}: {change}. Why: {reason}\n")
+            one = lambda t: " ".join(str(t).split())[:500]  # noqa: E731 - one line each; a newline must not forge a log entry
+            fh.write(f"- {datetime.now(UTC).strftime('%Y-%m-%d %H:%M')} · {one(flow)} · {how}: {one(change)}. Why: {one(reason)}\n")
 
     def start_build(self, mode: str | None = None, wait: bool = False) -> BuildState:
         """Hand the draft to a coding agent. ``mode`` is 'claude', 'codex' or 'handoff'."""
-        self._grant_file().unlink(missing_ok=True)  # a new build starts without permission to change the design
-        self._request_file().unlink(missing_ok=True)
         mode = mode or self.config["agent"]
         if mode not in AGENTS:
             raise WorkspaceError(f"unknown agent {mode!r}; use one of {', '.join(AGENTS)}")
@@ -978,6 +984,8 @@ class Project:
             raise WorkspaceError(f"{len(questions)} open question(s) in the design: {listed}. Answer them "
                                  "(`esp questions`, or in the studio) or let the agent decide, then build.")
         self._refuse_git_in_progress()
+        self._grant_file().unlink(missing_ok=True)  # a new build starts without permission to change the design
+        self._request_file().unlink(missing_ok=True)  # (only once the build is really starting: a refused one keeps them)
         preexisting = self._dirty_code()  # allowed (scaffold, rename-id, your own edits); shown at approval
         summary = [f"{flow}: {c}" for flow, changes in self.pending().items() for c in changes]
         (self.state / "build" / "log.txt").write_text("")
@@ -2333,6 +2341,13 @@ def _step_table(design: Design) -> str:
 
 
 _AGENT_NAMES = {"claude": "Claude Code", "codex": "Codex", "handoff": "your agent"}
+def _write_atomic(path: Path, text: str) -> None:
+    """Write so a reader (the guard hook, the studio) never sees a half-written file."""
+    tmp = path.with_name(path.name + f".{os.getpid()}.tmp")
+    tmp.write_text(text)
+    os.replace(tmp, path)
+
+
 AGENT_FILES = ("CLAUDE.md", "AGENTS.md", ".mcp.json", ".claude/settings.json")
 
 

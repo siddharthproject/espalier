@@ -38,13 +38,15 @@ user's approval.
 
 - **Your brief**: `.espalier/build/brief.md` when building, `.espalier/plan/brief.md` when
   planning. Follow it; it says which `@node(...)` goes on which function and which rules need definitions.
-- **Never edit the user's own designs** (`{designs}/*.mmd`). While planning, write only inner layers
-  (`{designs}/<flow>/<box>.mmd`) and decisions; no code. If a design looks wrong, say so instead.
+- **Never edit the user's own designs** (`{designs}/*.mmd`) on your own. While planning, write only inner layers
+  (`{designs}/<flow>/<box>.mmd`) and decisions; no code. If a design looks wrong, say so instead. While building, if the
+  design can't be built as written, call `esp_request_design_change` (flow, why, the change you need): you may edit the
+  design only once it says design changes are auto-accepted, or after the user allows it.
 - **Record lower-level choices as decisions**, never as *stated*: only the user states things. Use the
   `esp_record_decision` tool, or write `%% decision <step>: <topic> = <choice> (filled|assumed|open)`.
 - **Compile before you finish**: call the `esp_compile` tool (or run `esp compile`) and fix every problem.
 - Tools from the `espalier` MCP server: `esp_brief`, `esp_compile`, `esp_explain`, `esp_questions`,
-  `esp_record_decision`.
+  `esp_record_decision`, `esp_request_design_change`.
 {end}
 """
 

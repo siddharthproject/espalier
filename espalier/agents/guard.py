@@ -55,10 +55,22 @@ class Verdict:
 
 @node("guard")
 def guard(payload: dict, stage: str = "auto", root: str = ".", designs: str = "design") -> Verdict:
+    designs = _relative_designs(designs, root)
     event = read_event(payload, stage, root)
     where = target(event, root)
     ok, why = allowed(event, where, designs)
     return allow(event, where) if ok else deny(event, where, why, designs)
+
+
+def _relative_designs(designs: str, root: str) -> str:
+    """The designs folder as a clean project-relative path ("./design" and an absolute path both become "design")."""
+    path = Path(designs)
+    if path.is_absolute():
+        try:
+            path = path.resolve().relative_to(Path(root).resolve())
+        except ValueError:
+            return designs.strip("/")
+    return os.path.normpath(str(path)).strip("/")
 
 
 @node("guard.read_event")
@@ -73,7 +85,11 @@ def read_event(payload: dict, stage: str, root: str) -> Event:
         for kind, busy in (("plan", ("running", "waiting_for_agent")), ("verify", ("running", "waiting_for_agent")),
                            ("build", ("running", "waiting_for_agent", "failed"))):
             state_file = Path(root) / STATE_DIR / kind / "state.json"
-            if state_file.exists() and json.loads(state_file.read_text()).get("status") in busy:
+            try:
+                status = json.loads(state_file.read_text()).get("status") if state_file.exists() else None
+            except (OSError, ValueError, AttributeError):
+                status = "running"  # unreadable state while something may be running: stay fenced
+            if status in busy:
                 stage = kind
                 break
     if stage == "idle":  # a design conversation sets this: with nothing else running, the agent is designing
@@ -82,7 +98,11 @@ def read_event(payload: dict, stage: str, root: str) -> Event:
     config: dict = {}
     for name in CONFIG_FILES:
         if (Path(root) / name).is_file():
-            config = json.loads((Path(root) / name).read_text())
+            try:  # a half-written or odd file must not crash the guard (a crash lets the call through)
+                loaded = json.loads((Path(root) / name).read_text())
+                config = loaded if isinstance(loaded, dict) else {}
+            except (OSError, ValueError):
+                config = {}
             break
     checks = [str(config.get(k, d)).strip("/") for k, d in (("rules", "checks/rules.py"), ("harness", "checks/harness.py"),
                                                             ("steps", "checks/steps.py"))]
@@ -166,10 +186,16 @@ def _judge(event: Event, where: Target, designs: str) -> tuple[bool, str]:
         return False, "it is outside the project"
     if where.path == STATE_DIR or where.path.startswith(STATE_DIR + "/"):
         return False, "that is Espalier's own state (receipts, versions, briefs)"
-    in_designs = where.path.startswith(designs + "/")
+    cf = lambda t: t.casefold()  # noqa: E731 - macOS and Windows disks ignore case: Design/ is design/
+    in_designs = cf(where.path).startswith(cf(designs) + "/")
+    top_level = in_designs and "/" not in where.path[len(designs) + 1:]
+    if where.path in CONFIG_FILES and event.stage in ("plan", "build", "verify"):
+        return False, "that is the project's settings (including who may change the design); only the user changes them"
     if event.stage == "plan" and not in_designs:
         return False, "planning writes only designs (inner layers and decisions), no code"
-    if event.stage == "build" and in_designs and "/" not in where.path[len(designs) + 1:]:
+    if event.stage == "plan" and top_level:
+        return False, "that is the user's own design layer; while planning, write only inner layers and decisions"
+    if event.stage == "build" and top_level:
         if event.design_changes == "auto" or event.design_granted:
             return True, ""  # the user allowed design changes while building; the studio shows each one as a change
         return False, "that is the user's own design layer, and design changes during a build need their OK"

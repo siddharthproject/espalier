@@ -171,7 +171,9 @@ class _Handler(BaseHTTPRequestHandler):
                 if body.get("mode") in ("ask", "auto"):
                     self.app.project.set_config(design_changes=body["mode"])
                 if "allow" in body:
-                    self.app.project.answer_design_request(bool(body["allow"]))
+                    if not isinstance(body["allow"], bool):
+                        raise ValueError("allow must be true or false")
+                    self.app.project.answer_design_request(body["allow"])
                 self._json({"design_changes": {"mode": self.app.project.design_change_mode(), "request": self.app.project.design_request()}})
                 return
             if parts[:2] == ["api", "agent"]:  # choose the agent, and look again whether it's ready

@@ -110,7 +110,7 @@ def initialize(message: dict) -> dict:
     return {"protocolVersion": asked or PROTOCOL_VERSION, "capabilities": {"tools": {}},
             "serverInfo": {"name": "espalier", "version": "0.1"},
             "instructions": "Espalier: compile your work against the designs (esp_compile) before you finish; "
-                            "record lower-level choices with esp_record_decision; never edit the user's own designs."}
+                            "record lower-level choices with esp_record_decision; never edit the user's own designs; if one can't be built as written, call esp_request_design_change."}
 
 
 @node("mcp.list_tools")

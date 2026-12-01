@@ -5,6 +5,16 @@ comes from where there is one.
 
 ## 2026-12-01 · Design and build with your agent, held to the design
 
+### Fixed
+- **Design-change fence: holes found by simulation.** The agent can no longer edit `espalier.json` (which holds the ask/auto
+  setting) during a build, plan or verify; `Design/`, `DESIGN/` and `design/../design/` count as the design folder (macOS
+  ignores case); planning really is inner layers only; `--designs ./design` or an absolute path no longer disables the fence;
+  a half-written state or settings file no longer crashes the guard (a crash let the call through), and those files are now
+  written atomically. The tool server reads the ask/auto mode fresh (it used to stay on the mode it started with and strand the
+  agent); *Keep* after *Allow* takes the permission back; a refused build no longer wipes a pending request; `allow` must be a
+  real true/false; a corrupt request file is ignored instead of erroring; the change log can't be forged with newlines; the
+  agent's contract and tool instructions now mention `esp_request_design_change`.
+
 ### Added
 - **A real quick start, and the project is open source (Apache 2.0).** `docs/quickstart.md` walks through opening the studio, connecting
   Claude Code, Codex or your own agent (what each needs, what Espalier sets up, the tools an agent gets), the lifecycle, the colours,

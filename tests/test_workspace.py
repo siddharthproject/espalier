@@ -346,3 +346,23 @@ def test_sync_says_what_is_due_from_the_watermarks(project: Project):
     assert project.check("orders")["passed"] and project.sync()["compile_fresh"]
     project.edit("orders", "add_rule", step="save", text="saves the total")
     assert project.sync()["design_drift"] and project.sync()["design_changes"] == 1  # the design moved: build
+
+
+def test_design_change_policy_stays_in_step_with_the_studio(project: Project):
+    _design_orders(project)
+    project.set_config(design_changes="auto")
+    other = Project(project.root)  # a long-lived tool server started while the mode was auto...
+    project.set_config(design_changes="ask")  # ...and the user flips it in the studio
+    assert other.design_change_mode() == "ask"
+    assert other.request_design_change("orders", "wall", "split step")["status"] == "pending"
+    project.answer_design_request(True)
+    assert project._grant_file().exists()
+    project.answer_design_request(False)  # Keep after Allow takes the permission back
+    assert not project._grant_file().exists()
+    project._request_file().write_text("[1]")
+    assert project.design_request() is None  # a corrupt request file is no request, not a crash
+    project.request_design_change("orders", "a\n- forged entry", "b\nc")
+    project.set_config(design_changes="auto")
+    project.request_design_change("orders", "x\ny", "z")
+    log = (project.state / "build" / "design-changes.md").read_text().splitlines()
+    assert all(line.startswith("- ") for line in log if line)

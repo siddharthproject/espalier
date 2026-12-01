@@ -181,3 +181,50 @@ def test_design_changes_during_a_build_ask_or_auto(tmp_path):
     (tmp_path / ".espalier" / "build" / "design-grant.json").unlink()
     (tmp_path / "espalier.json").write_text(json.dumps({"design_changes": "auto"}))
     assert guard(payload, "auto", str(tmp_path)).allow
+
+
+def _built(tmp_path, **config):
+    import json
+    (tmp_path / "design").mkdir(exist_ok=True)
+    (tmp_path / ".espalier" / "build").mkdir(parents=True, exist_ok=True)
+    (tmp_path / ".espalier" / "build" / "state.json").write_text(json.dumps({"status": "running"}))
+    if config:
+        (tmp_path / "espalier.json").write_text(json.dumps(config))
+
+
+def _edit(tmp_path, rel):
+    return {"tool_name": "Edit", "tool_input": {"file_path": str(tmp_path / rel)}}
+
+
+def test_the_agent_cannot_change_the_settings_that_decide_who_may_change_the_design(tmp_path):
+    from espalier.agents.guard import guard
+    _built(tmp_path)
+    assert not guard(_edit(tmp_path, "espalier.json"), "auto", str(tmp_path)).allow
+
+
+def test_design_folder_matches_regardless_of_case_and_how_it_is_spelled(tmp_path):
+    from espalier.agents.guard import guard
+    _built(tmp_path)
+    for rel in ("Design/x.mmd", "DESIGN/x.mmd", "design/../design/x.mmd"):
+        assert not guard(_edit(tmp_path, rel), "auto", str(tmp_path)).allow, rel
+    for spelled in ("./design", str(tmp_path / "design")):
+        assert not guard(_edit(tmp_path, "design/x.mmd"), "auto", str(tmp_path), spelled).allow, spelled
+
+
+def test_planning_writes_only_inner_layers(tmp_path):
+    import json
+    from espalier.agents.guard import guard
+    (tmp_path / "design" / "main").mkdir(parents=True)
+    (tmp_path / ".espalier" / "plan").mkdir(parents=True)
+    (tmp_path / ".espalier" / "plan" / "state.json").write_text(json.dumps({"status": "running"}))
+    assert not guard(_edit(tmp_path, "design/main.mmd"), "auto", str(tmp_path)).allow
+    assert guard(_edit(tmp_path, "design/main/step.mmd"), "auto", str(tmp_path)).allow
+
+
+def test_a_broken_state_or_settings_file_does_not_crash_the_guard(tmp_path):
+    from espalier.agents.guard import guard
+    _built(tmp_path)
+    (tmp_path / "espalier.json").write_text("{")
+    (tmp_path / ".espalier" / "build" / "state.json").write_text("")
+    verdict = guard(_edit(tmp_path, "design/x.mmd"), "auto", str(tmp_path))  # no exception; still fenced
+    assert not verdict.allow
