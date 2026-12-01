@@ -617,6 +617,22 @@ function palette(){ const dark = document.documentElement.dataset.theme==="dark"
               : {text:"#111", base:"#ffffff", neutral:"#8a8a85", fill:{tested:"#dff5e3", verified:"#dff5e3", failed:"#fde2e1", undeclared:"#fde2e1", unchecked:"#f1f1ef", no_rule:"#f1f1ef", not_run:"#fff4d6", not_annotated:"#fff4d6"},
                  stroke:{stated:"#2f5bd3", filled:"#1e8449", assumed:"#b9770e", open:"#8e44ad", observed:"#6b7a8f"}, dark:false}; }
 
+// where a step stands: in the draft only, built into code, or compiled (the compiler verified it)
+function stateOf(d, id, v){
+  if(d.check?.passed && v && !["failed","not_run","unchecked"].includes(v)) return "compiled";
+  const built = d.built_text ? stepsOfText(d.built_text).some(x=>x.id===id) : false;
+  return built ? "built" : "draft";
+}
+// the road a design travels: Draft → Built → Compiled → Saved, with how many steps are at each stage right now
+function stageStrip(d){
+  const P = palette(), n = {draft:0, built:0, compiled:0}; d.steps.forEach(s=>n[stateOf(d, s.id, verdictOf(d.name, s.id))]++);
+  const cur = n.draft ? "draft" : n.built ? "built" : "compiled", last = S.versions && S.versions[0];
+  const C = {draft:["#1f3550","#e8f0fb","#5b8def","Draft","written in the design, no code yet"], built:["#34284f","#f0e9fb","#9b6bdc","Built","the agent wrote code for it, not compiled"], compiled:["#123d3a","#dff5f2","#2bb3a3","Compiled","the compiler verified it"]};
+  const chip = k => { const [a,b,c,l,tip] = C[k], on = n[k]>0;
+    return `<span title="${esc(l)}: ${esc(tip)}" style="display:inline-flex;align-items:center;gap:6px;padding:2px 10px;border-radius:14px;border:2px solid ${on?c:"var(--line)"};background:${on?(P.dark?a:b):"transparent"};opacity:${on?1:.5};${cur===k?"font-weight:700;box-shadow:0 0 0 2px "+c+"55":""}">${l} <b>${n[k]}</b></span>`; };
+  const saved = !S.unsaved && d.check?.passed ? `Saved${last?" v"+last.number:""}` : "Not saved";
+  const sv = `<span title="A saved version is a separate step: Save version" style="display:inline-flex;align-items:center;padding:2px 10px;border-radius:14px;border:2px dashed ${saved.startsWith("Saved")?"#2bb3a3":"var(--line)"};opacity:${saved.startsWith("Saved")?1:.6}">${saved}</span>`;
+  return `<span class="small" style="display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap">${chip("draft")}→${chip("built")}→${chip("compiled")}<span class="muted">·</span>${sv}</span>`; }
 function designSource(d){
   // one diagram, three overlays: fill = last compile, border colour = who decided, dashes = not built yet
   const P = palette(); const diff = {};
@@ -630,8 +646,9 @@ function designSource(d){
   for(const id of ids){
     const s = d.steps.find(x=>x.id===id), v = verdictOf(d.name, id);
     const origin = s ? (s.decisions.some(x=>x.origin==="open") ? "open" : (s.origin==="stated" && s.decisions.some(x=>x.origin==="assumed")) ? "assumed" : s.origin) : null;
-    const fill = lens.check && v ? P.fill[v] || P.base : P.base;
-    const stroke = lens.origin && origin ? P.stroke[origin] : P.neutral;
+    const stt = lens.state ? stateOf(d, id, v) : null, SC = {draft:["#1f3550","#e8f0fb","#5b8def"], built:["#34284f","#f0e9fb","#9b6bdc"], compiled:["#123d3a","#dff5f2","#2bb3a3"]};
+    const fill = stt ? SC[stt][P.dark?0:1] : lens.check && v ? P.fill[v] || P.base : P.base;
+    const stroke = stt ? SC[stt][2] : lens.origin && origin ? P.stroke[origin] : P.neutral;
     let dash = origin==="open" && lens.origin ? "5 3" : "";
     const df = lens.draft ? diff[id] : null;
     if(df==="added") dash = "7 4"; else if(df==="changed") dash = "2 3"; else if(df==="removed") dash = "3 3";
@@ -1156,10 +1173,9 @@ function simpleState(){
   if(!d.steps.length && !d.built) return {text:"Nothing designed yet", btn:"Build", off:true};
   if(["running","compiling","checking"].includes(b)) return {text:"Building…", btn:"Building…", off:true};
   if(b==="waiting_for_agent") return {text:"The agent is building", btn:"Building…", off:true};
-  if(b==="ready") return {text:"Compiles ✓ ready to save", btn:"Save version", act:"save"};
   if(!d.built) return {text:`New: ${d.steps.length} steps, not built yet`, btn: n ? `Build ${n} change${n>1?"s":""}` : "Build", act:"build"};
   if(n) return {text:`${n} change${n>1?"s":""} since v${last?.number ?? "?"}`, btn:`Build ${n} change${n>1?"s":""}`, act:"build"};
-  return {text:`Built v${last?.number ?? "?"}${compiled?" · compiles ✓":" · not compiled yet"}`, btn:"Built", off:true};
+  return {text: compiled ? (S.unsaved ? "Compiled ✓ · not saved as a version yet" : `Compiled ✓ · saved as v${last?.number ?? "?"}`) : "Built · not compiled yet", btn:"Built", off:true};
 }
 function renderDesignRequest(){
   const r = (S.design_changes||{}).request, pending = r && r.status==="pending"; let b = $("dcreq");
@@ -1181,19 +1197,21 @@ function renderSimpleBar(){
     ${simpleArt==="flow"?`<button id="simpleedit" class="${simpleEdit?"on":""}" title="Edit the flow: add boxes, drag from one box onto another to draw a line, click a line to relabel or remove it">${simpleEdit?"Done editing":"Edit"}</button>`:""}
     <select id="dcmode" title="When the agent can't build something as designed: ask you first, or accept its design change automatically" style="max-width:150px">${[["ask","Ask before design changes"],["auto","Auto-accept design changes"]].map(([k,l])=>`<option value="${k}" ${((S.design_changes||{}).mode||"ask")===k?"selected":""}>${l}</option>`).join("")}</select>
     <span class="st" title="${esc(st.title || st.text)}">${esc(st.text)}</span>
-    <button class="primary" id="simplego" ${st.off?"disabled":""}>${esc(st.btn)}</button>`;
+    <button class="primary" id="simplego" ${st.off?"disabled":""}>${esc(st.btn)}</button>
+    <button id="simplesave" ${(d.check?.passed && S.unsaved && !["running","compiling","checking","waiting_for_agent"].includes(S.build.status)) ? "" : "disabled"} title="Record the design and code as they are now, so you can come back to it. Separate from compiling.">Save version</button>`;
   el.querySelectorAll("[data-art]").forEach(b=>b.onclick=()=>{ simpleArt = b.dataset.art; store.set("simpleArt", simpleArt); renderSimpleBar(); renderSimpleDesign(true); });
   el.querySelectorAll("[data-v]").forEach(b=>b.onclick=()=>{ simpleView = b.dataset.v; store.set("simpleView", simpleView); renderSimpleBar(); renderSimpleDesign(true); });
   renderDesignRequest();
   $("dcmode").onchange = e=>act(()=>api("/api/design-changes", {mode:e.target.value}), e.target.value==="auto" ? "Design changes during a build are accepted automatically" : "The agent will ask before changing the design during a build");
   if($("simpleedit")) $("simpleedit").onclick = ()=>{ simpleEdit = !simpleEdit; if(simpleEdit) simpleView = "draft"; renderSimpleBar(); renderSimpleDesign(true); };
-  $("simplego").onclick = ()=>{ if(st.act==="build") simpleBuild(); else if(st.act==="save") openApprove(); };
+  $("simplego").onclick = ()=>{ if(st.act==="build") simpleBuild(); };
+  $("simplesave").onclick = ()=>openApprove();
 }
 function simpleSource(d, view){
   const saved = lens; let src;
   try{
-    if(view==="built"){ const dd = {...d, text:d.built_text||"", steps: stepsOfText(d.built_text)}; lens = {check:true, origin:false, draft:false}; src = designSource(dd); }
-    else if(view==="draft"){ lens = {check:false, origin:false, draft:false}; src = designSource(d); }
+    if(view==="built"){ const dd = {...d, text:d.built_text||"", steps: stepsOfText(d.built_text)}; lens = {check:false, origin:false, draft:false, state:true}; src = designSource(dd); }
+    else if(view==="draft"){ lens = {check:false, origin:false, draft:false, state:true}; src = designSource(d); }
     else if(!d.built){  // never built: everything is new, so everything is added
       const ids = d.steps.map(x=>x.id); const dd = {...d, built:true, diagram: d.text.split("\n").filter(l=>!l.trim().startsWith("%%")).join("\n") + `\n    class ${ids.join(",")} added`};
       lens = {check:false, origin:false, draft:true}; src = designSource(dd); }
@@ -1228,7 +1246,7 @@ function renderSimpleDesign(force){
     offerExistingCode(content.querySelector("#existingcode")); return; }
   const view = (d.built || simpleView!=="built") ? simpleView : "changes", seq = ++simpleSeq;
   const title = {changes: d.built ? `Draft compared with the built design` : `Nothing has been built from this design yet: all of it is new`, draft:`The draft: what the next build will make`, built:`The built design: what the code was generated from`}[view];
-  content.innerHTML = `<div class="simpletitle">${d.layer?`<span class="crumbs">${simpleCrumbs(d)}</span> · `:""}${esc(title)}</div>${simpleEdit?`<div class="row" id="edtools" style="padding:6px 12px;gap:8px;align-items:center"><button id="addbox">+ Step</button><button id="adddec">+ Decision</button><span class="small muted">Drag from one box onto another to draw a line. Click a line to label or remove it.</span></div>`:""}<div class="canvas" id="canvas"></div><div class="chg" id="stepbar" style="margin-top:0;border-top:1px solid var(--line)"></div>${view==="changes"?`<div class="chg" id="chg"></div>`:""}`;
+  content.innerHTML = `<div class="simpletitle">${d.layer?`<span class="crumbs">${simpleCrumbs(d)}</span> · `:""}${esc(title)}<div style="margin-top:6px">${stageStrip(d)}${view==="changes"?` <span class="small muted" style="margin-left:10px">diff colours: <b style="color:#4cc27a">added</b> · <b style="color:#e9a93b">changed</b> · <b style="color:#c0392b">removed</b></span>`:""}</div></div>${simpleEdit?`<div class="row" id="edtools" style="padding:6px 12px;gap:8px;align-items:center"><button id="addbox">+ Step</button><button id="adddec">+ Decision</button><span class="small muted">Drag from one box onto another to draw a line. Click a line to label or remove it.</span></div>`:""}<div class="canvas" id="canvas"></div><div class="chg" id="stepbar" style="margin-top:0;border-top:1px solid var(--line)"></div>${view==="changes"?`<div class="chg" id="chg"></div>`:""}`;
   content.querySelectorAll("a[data-at]").forEach(a=>a.onclick=()=>{ simpleAt = a.dataset.at === flowD().name ? null : a.dataset.at; simpleSel = null; renderSimpleBar(); renderSimpleDesign(true); });
   if(view==="changes"){ const chg = content.querySelector("#chg"); const items = d.changes || [];
     chg.innerHTML = items.length ? items.map(c=>{ const k = /^(add|new)/i.test(c) ? "a" : /^(remove|delete)/i.test(c) ? "r" : "c";

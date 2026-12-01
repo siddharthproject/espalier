@@ -6,6 +6,14 @@ comes from where there is one.
 ## 2026-12-01 · Design and build with your agent, held to the design
 
 ### Added
+- **Draft → Built → Compiled → Saved, shown.** Above the diagram a strip counts the steps at each stage (Draft 3 → Built 2 →
+  Compiled 6 · Not saved), and every box is coloured by its own stage (blue draft, violet built, teal compiled). The diff
+  keeps its own colours (added / changed / removed) in the Changes view.
+- **Saving a version is its own button.** Compiling no longer turns Build into Save: *Save version* sits beside Build
+  and is on whenever the code compiles and differs from the last version.
+- **Saving after the agent touched files no longer fails.** If something changed after the build compiled (the agent
+  answered a question and wrote a note, you edited a file), Save version compiles again first and records only if that
+  compiles; a change that breaks the compile still blocks it, naming the files.
 - **Design changes during a build: ask, or auto-accept.** A selector in the bar sets whether the agent must ask before
   changing the design when it can't build something as written (default *Ask*), or may just do it (*Auto-accept*; each
   change shows up as a change, and is logged in `.espalier/build/design-changes.md`). When it asks, the agent calls the

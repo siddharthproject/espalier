@@ -212,13 +212,23 @@ def test_check_without_a_build_and_secrets_are_refused(project: Project):
             project.approve()
 
 
-def test_files_changed_after_check_block_approval(project: Project):
+def test_files_changed_after_check_are_compiled_again_before_approving(project: Project):
     _design_orders(project)
     _write_code(project)
     project.start_build("handoff")
     assert project.finish_build().status == "ready"
-    (project.root / "src" / "extra.py").write_text("x = 1\n")
-    with pytest.raises(WorkspaceError, match="compile again"):
+    (project.root / "src" / "extra.py").write_text("x = 1\n")  # e.g. the agent answered a question and wrote a file
+    version = project.approve()  # compiles again, sees it still compiles, records it with the new file
+    assert "src/extra.py" in version.files
+
+
+def test_a_change_that_breaks_the_compile_still_blocks_approval(project: Project):
+    _design_orders(project)
+    _write_code(project)
+    project.start_build("handoff")
+    assert project.finish_build().status == "ready"
+    (project.root / "src" / "orders.py").write_text("raise RuntimeError('broken')\n")  # the code no longer works
+    with pytest.raises(WorkspaceError, match="changed after it compiled"):
         project.approve()
 
 

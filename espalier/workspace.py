@@ -1012,8 +1012,17 @@ class Project:
             first = not self._has_commits()  # a project's first version holds the whole project as it is
             state.files = files
             state.review = {} if first else self._review(files, [])
-        elif self._changed_files() != state.files:
-            raise WorkspaceError("files changed after it compiled; compile again before approving")
+        elif self._changed_files() != state.files or not all(self._compiled_current(f) for f in self.flows()):
+            # something changed since the build compiled (the agent answered a question, you edited the design):
+            # compile again now, and record only if that compiles
+            now = self._changed_files()
+            moved = sorted(set(now) ^ set(state.files))[:6] or ["the code or design"]
+            results = {f: self.check(f) for f in self.flows()}
+            bad = [f for f, r in results.items() if not r.get("passed")]
+            if bad:
+                raise WorkspaceError(f"{', '.join(moved)} changed after it compiled, and compiling again fails for "
+                                     f"{', '.join(bad)}: " + "; ".join((results[bad[0]].get("problems") or [results[bad[0]].get("error", "")])[:2]))
+            state.files, state.review = now, self._review(now, [])
         others = state.review.get("other_files", [])
         if others and not include_other:
             raise WorkspaceError(
@@ -1900,6 +1909,7 @@ class Project:
             "tests": self._safe(self.tests, []), "builtin_steps": BUILTIN_PHRASES,
             "lifecycle": self._safe(self.lifecycle, None), "agent_status": self.agent_status(),
             "design_problems": self._safe(self.design_format_problems, []),
+            "unsaved": bool(self._safe(self._changed_files, [])),  # something differs from the last saved version
             "design_changes": {"mode": self.design_change_mode(), "request": self.design_request()},
             "talked": (self.state / "chat" / "design-prompt.md").exists(),  # a conversation was started here before
         }
