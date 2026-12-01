@@ -7,8 +7,9 @@ comes from where there is one.
 
 ### Added
 - **Colours by stage.** Draft steps are blue (dashed until code exists, solid once the agent has built them). After a
-  compile each step turns green (compiles), yellow (a warning, or no rule says what it must do) or red (an error). The
-  strip above the diagram counts each. The diff uses its own colours: purple added, pink updated, orange removed.
+  compile each step is green (it compiles) or red (it doesn't). A green step that compiled with a warning, or with no rule
+  saying what it must do, gets a yellow triangle in its corner (hover for the warning). The strip above the diagram counts
+  each. The diff has its own colours: purple added, pink updated, orange removed.
 - **Saving a version is no longer blocked by Espalier's own files.** Helpers beside your checks (e.g. `checks/fakes.py`) and
   the generated `notes/brief.md` are no longer flagged as "other files". If there are really other files (your own notes),
   the dialog now has a **Commit those files too** button, instead of pointing at a tick box that wasn't there.

@@ -617,8 +617,20 @@ function palette(){ const dark = document.documentElement.dataset.theme==="dark"
               : {text:"#111", base:"#ffffff", neutral:"#8a8a85", fill:{tested:"#dff5e3", verified:"#dff5e3", failed:"#fde2e1", undeclared:"#fde2e1", unchecked:"#f1f1ef", no_rule:"#f1f1ef", not_run:"#fff4d6", not_annotated:"#fff4d6"},
                  stroke:{stated:"#2f5bd3", filled:"#1e8449", assumed:"#b9770e", open:"#8e44ad", observed:"#6b7a8f"}, dark:false}; }
 
-// draft = blue (dashed until code exists, solid once built); after a compile: green ok, yellow warning, red error
-const STATE_COLORS = {draft:["#1f3550","#e8f0fb","#5b8def","Draft"], built:["#1f3550","#e8f0fb","#2f6fed","Built"], ok:["#16402a","#e3f5e9","#2fb26a","Compiles"], warn:["#4a3b10","#fdf3d2","#e0b21a","Warning"], error:["#4a1d1d","#fbe3e1","#e5484d","Error"]};
+// draft = blue (dashed until code exists, solid once built); after a compile: green (a yellow ⚠ in the corner if it has warnings) or red
+const STATE_COLORS = {draft:["#1f3550","#e8f0fb","#5b8def","Draft"], built:["#1f3550","#e8f0fb","#2f6fed","Built"], ok:["#16402a","#e3f5e9","#2fb26a","Compiles"], warn:["#16402a","#e3f5e9","#2fb26a","Compiles, with warnings"], error:["#4a1d1d","#fbe3e1","#e5484d","Error"]};
+// a yellow triangle in the corner of boxes that compiled with warnings
+function warnBadges(d, host){
+  const svg = host.querySelector("svg"); if(!svg) return;
+  svg.querySelectorAll(".node").forEach(n=>{ const id = nodeId(n); if(!id) return; const step = d.steps.find(x=>x.id===id); if(!step) return;
+    if(stateOf(d, id, verdictOf(d.name, id)) !== "warn") return;
+    const shape = n.querySelector("rect,polygon,circle,path")||n, box = n.getBBox(), diamond = shape.tagName==="polygon", x = diamond ? box.x + box.width*0.75 : box.x + box.width - 3, y = diamond ? box.y + box.height*0.25 : box.y + 3;  // a diamond's corner is empty space: use its edge
+    const g = document.createElementNS("http://www.w3.org/2000/svg", "g"); g.setAttribute("class", "warnbadge");
+    const tri = document.createElementNS("http://www.w3.org/2000/svg", "polygon"); tri.setAttribute("points", `${x-9},${y+8} ${x},${y-8} ${x+9},${y+8}`); tri.setAttribute("style", "fill:#f0c419 !important;stroke:#7a5b00 !important;stroke-width:1.2px !important;stroke-dasharray:none !important");
+    const bang = document.createElementNS("http://www.w3.org/2000/svg", "text"); bang.setAttribute("x", x); bang.setAttribute("y", y+6); bang.setAttribute("text-anchor", "middle"); bang.setAttribute("font-size", "11"); bang.setAttribute("font-weight", "700"); bang.setAttribute("style", "fill:#3a2b00 !important;stroke:none !important"); bang.textContent = "!";
+    const t = document.createElementNS("http://www.w3.org/2000/svg", "title"); const w = (nodeFor(d.name, id)?.warnings||[]).filter(q=>!q.startsWith("inside, ")); t.textContent = w.length ? w.join("\n") : "Compiles, but no rule says what this step must do";
+    g.append(tri, bang, t); n.appendChild(g); });
+}
 // where a step stands: in the draft only, built into code, or compiled (the compiler verified it)
 function stateOf(d, id, v){
   const n = d.check ? nodeFor(d.name, id) : null;
@@ -635,10 +647,11 @@ function stateOf(d, id, v){
 function stageStrip(d){
   const P = palette(), n = {draft:0, built:0, ok:0, warn:0, error:0}; d.steps.forEach(s=>n[stateOf(d, s.id, verdictOf(d.name, s.id))]++);
   const last = S.versions && S.versions[0], C = STATE_COLORS;
-  const tips = {draft:"in the design, no code yet", built:"the agent wrote code for it, not compiled yet", ok:"compiled, verified", warn:"compiled, with a warning or no rule on it", error:"the compile found a problem"};
+  const tips = {draft:"in the design, no code yet", built:"the agent wrote code for it, not compiled yet", ok:"compiled, verified", warn:"compiles, but has a warning or no rule on it (yellow triangle)", error:"the compile found a problem"};
   const mark = {draft:"", built:"", ok:"✓ ", warn:"⚠ ", error:"✕ "};
   const chip = k => { const [a,b,c,l] = C[k], on = n[k]>0;
-    return `<span title="${esc(l)}: ${esc(tips[k])}" style="display:inline-flex;align-items:center;gap:6px;padding:2px 10px;border-radius:14px;border:2px ${k==="draft"?"dashed":"solid"} ${on?c:"var(--line)"};background:${on?(P.dark?a:b):"transparent"};opacity:${on?1:.45}">${mark[k]}${l} <b>${n[k]}</b></span>`; };
+    const m = k==="warn" ? `<span style="color:#e0b21a">⚠</span> ` : mark[k];
+    return `<span title="${esc(l)}: ${esc(tips[k])}" style="display:inline-flex;align-items:center;gap:6px;padding:2px 10px;border-radius:14px;border:2px ${k==="draft"?"dashed":"solid"} ${on?c:"var(--line)"};background:${on?(P.dark?a:b):"transparent"};opacity:${on?1:.45}">${m}${k==="warn"?"With warnings":l} <b>${n[k]}</b></span>`; };
   const saved = !S.unsaved && d.check?.passed ? `Saved${last?" v"+last.number:""}` : "Not saved";
   const sv = `<span title="A saved version is a separate step: Save version" style="display:inline-flex;align-items:center;padding:2px 10px;border-radius:14px;border:2px dashed ${saved.startsWith("Saved")?"#2fb26a":"var(--line)"};opacity:${saved.startsWith("Saved")?1:.6}">${saved}</span>`;
   return `<span class="small" style="display:inline-flex;align-items:center;gap:6px;flex-wrap:wrap">${chip("draft")}→${chip("built")}→${chip("ok")}${chip("warn")}${chip("error")}<span class="muted">·</span>${sv}</span>`; }
@@ -1269,7 +1282,7 @@ function renderSimpleDesign(force){
       content.querySelectorAll(".node").forEach(node=>{ const m = node.id.match(/flowchart-(.+)-\d+$/); if(!m) return; const id = m[1], step = d.steps.find(x=>x.id===id); if(!step) return;
         node.style.cursor = "pointer"; node.onclick = e=>{ e.stopPropagation(); selectSimple(d, id); };
         node.ondblclick = ()=>{ if(step.inner){ simpleAt = step.inner; simpleSel = null; renderSimpleBar(); renderSimpleDesign(true); } }; });
-      applyLayout(d, content); selectSimple(d, d.steps.some(x=>x.id===simpleSel) ? simpleSel : null); if(simpleEdit) wireEdit(d, content); })
+      applyLayout(d, content); warnBadges(d, content); selectSimple(d, d.steps.some(x=>x.id===simpleSel) ? simpleSel : null); if(simpleEdit) wireEdit(d, content); })
     .catch(e=>{ const c = content.querySelector("#canvas"); if(c) c.innerHTML = `<div class="empty">Could not draw: ${esc(e.message||e)}</div>`; });
 }
 async function startAgentTerminal(restart){
