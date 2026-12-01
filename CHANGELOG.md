@@ -6,6 +6,8 @@ comes from where there is one.
 ## 2026-12-01 · Design and build with your agent, held to the design
 
 ### Fixed
+- **"The agent is building" no longer sticks once the code compiled.** When an agent compiled the project itself, the bar could keep saying
+  the agent was building and hide *Save version*. If the code has compiled against today's design, nothing is waiting, and Save shows.
 - **Compiler and import hardening, found by simulation.** A compile that runs too long (a harness that loops, sleeps or waits for input)
   is stopped after `compile_timeout` seconds (default 900) with a plain message, its whole process group is killed (no orphan compiles
   overwriting newer receipts), and it can no longer read your terminal. A half-written cache, receipt or build state no longer bricks the
