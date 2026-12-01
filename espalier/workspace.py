@@ -1025,6 +1025,7 @@ class Project:
                 raise WorkspaceError(f"{', '.join(moved)} changed after it compiled, and compiling again fails for "
                                      f"{', '.join(bad)}: " + "; ".join((results[bad[0]].get("problems") or [results[bad[0]].get("error", "")])[:2]))
             state.files, state.review = now, self._review(now, [])
+        state.review = self._review(state.files, state.review.get("preexisting", []))  # judged by today's rules, not the ones at build time
         others = state.review.get("other_files", [])
         if others and not include_other:
             raise WorkspaceError(
