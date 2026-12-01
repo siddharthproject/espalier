@@ -34,6 +34,10 @@ To make that true, the compiler changes how code is run and recorded, not just h
 
 An AI agent can write the code and even help write the design. It never gets a vote on the verdict.
 
+![Espalier demo: describe what you want in plain words, see the design, build it, and watch it compile](docs/demo/espalier-demo.gif)
+
+*A 13-second tour: ask for a small program in plain words, read the design and its behavior examples, build, and compile. (The agent in this recording is scripted; the studio and the compiler are the real thing.)*
+
 ```bash
 esp studio            # open the studio: design, build with your agent, compile
 ```
