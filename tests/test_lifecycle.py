@@ -147,3 +147,10 @@ def test_a_flow_renamed_inside_its_file_is_flagged_for_the_agent_to_fix(tmp_path
     (tmp_path / "design" / "bill.mmd").write_text("%% flow: memorize\nflowchart LR\n    a[A]\n")
     problems = p.design_format_problems()
     assert any("says `%% flow: memorize` but the file is for the flow `bill`" in x for x in problems)
+
+
+def test_scenario_origin_tags_survive_parsing():
+    from espalier.scenarios import parse_feature
+    text = "Feature: f\n\n  @stated\n  Scenario: a\n    Given x\n    Then it succeeds\n\n  @assumed\n  Scenario: b\n    Given y\n    Then it succeeds\n"
+    got = {s.name: s.tags for s in parse_feature(text, "f.feature")}
+    assert got == {"a": ["stated"], "b": ["assumed"]}

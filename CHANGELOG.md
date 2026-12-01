@@ -6,10 +6,12 @@ comes from where there is one.
 ## 2026-12-01 · Design and build with your agent, held to the design
 
 ### Added
-- **Edit by hand on the main screen.** *Edit* opens the draft's Mermaid next to a live drawing (Save or ⌘S). Click a
-  step to rename it, add a step after it, draw a line to another step, add or remove rules, make it a decision, or
-  remove it. *Scenarios* can be added and edited as rows (Given / When / Then) or as text. The inner-flow prompt
-  now tells the agent how to break a step down.
+- **Edit the flow like a diagram.** *Edit* adds **+ Step** and **+ Decision**; drag from one box onto another to draw
+  a line, click a line to label or remove it, click a box to rename, add rules or remove it. No Mermaid typing.
+  Scenarios can be edited as rows or text.
+- **Scenarios say whose they are.** The agent tags each one `@stated` (follows from what you said) or `@assumed`
+  (it extrapolated); the screen shows "you said this" or "agent's guess" with **Keep**, and **Keep all guesses** /
+  **Ask the agent which are mine** for older ones. The agent is told to write scenarios at your level of detail.
 - **Design in conversation.** "Start designing with Claude Code" (or Codex) opens a live session with your agent in
   the studio's terminal, in the project folder: research, talk it through, try ideas. The agent knows the project and
   the design formats and keeps the design current as you agree on things; the canvas updates as it does. Resume it

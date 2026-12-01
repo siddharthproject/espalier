@@ -99,7 +99,8 @@ kbd{font:11px ui-monospace,Menlo,monospace;border:1px solid var(--line);border-b
 .lens{display:inline-flex;gap:2px} .lens button{padding:2px 7px;font-size:12px} .lens button.on{background:var(--sel);border-color:var(--accent)}
 .content{flex:1;overflow:auto;min-height:0;position:relative}
 .canvas{padding:14px 18px;min-height:100%} .canvas svg{max-width:100%;height:auto}
-.canvas .node{cursor:pointer} .canvas .node.sel rect,.canvas .node.sel polygon,.canvas .node.sel circle{stroke:var(--accent)!important;stroke-width:4px!important}
+.canvas .node{cursor:pointer} .canvas .node.target rect,.node.target polygon{stroke:var(--accent,#2f6fed)!important;stroke-width:3px!important}
+.node.sel rect,.canvas .node.sel polygon,.canvas .node.sel circle{stroke:var(--accent)!important;stroke-width:4px!important}
 .legend{display:flex;gap:12px;font-size:11.5px;color:var(--muted);padding:5px 14px;border-top:1px solid var(--line);flex:none;white-space:nowrap;overflow-x:auto}
 .sw{display:inline-block;width:11px;height:11px;border-radius:3px;vertical-align:-1px;margin-right:4px;border:2px solid}
 .split{display:grid;grid-template-columns:1fr 1fr;height:100%} .split>div{overflow:auto;min-width:0} .split>div+div{border-left:1px solid var(--line)}
@@ -562,6 +563,13 @@ function writeGherkin(g, flow){
   return lines.join("\n");
 }
 function gherkinNeedsText(text){ return /^\s*(Scenario Outline:|Examples:|\||""")/m.test(text||""); }
+function scenOrigin(sc){ const t = sc.tags||[]; return t.includes("assumed") ? "assumed" : t.includes("stated") ? "stated" : sc.kind==="Background" ? "" : "untagged"; }
+function scenChip(sc){ const o = scenOrigin(sc); if(!o) return "";
+  const [txt, col] = o==="stated" ? ["you said this","var(--ok,#2a8f4a)"] : o==="assumed" ? ["agent's guess","var(--warn,#c47f00)"] : ["not marked","var(--muted,#888)"];
+  return `<span class="small" style="color:${col};border:1px solid ${col};border-radius:10px;padding:0 8px;white-space:nowrap">${txt}</span>${o==="assumed"?`<a class="small" data-keep="${"__I__"}">Keep</a>`:""}`; }
+function originSummary(g){ const c = {stated:0, assumed:0, untagged:0}; g.scenarios.forEach(sc=>{ const o = scenOrigin(sc); if(o) c[o]++; });
+  if(!c.assumed && !c.untagged) return ""; 
+  return `<div class="small" style="margin:0 0 10px;line-height:1.8">${c.stated} from you · ${c.assumed} the agent's guess${c.untagged?` · ${c.untagged} not marked`:""}. Guesses are fine to keep, but they are the agent's extrapolation, not your spec. ${c.assumed?`<a id="keepall">Keep all guesses</a> · `:""}${c.untagged?`<a id="whichmine">Ask the agent which are mine</a>`:""}</div>`; }
 function renderScenarios(d, content, kept){
   const g = kept || parseGherkin(d.feature); if(!d.feature && !kept) g.feature = d.name;
   const textOnly = gherkinNeedsText(d.feature); const scenMode = textOnly ? "text" : window.scenModePref;
@@ -576,9 +584,10 @@ function renderScenarios(d, content, kept){
   } else {
     content.innerHTML = `<div style="padding:12px 16px;max-width:900px">${intro}
       ${simple?`<div class="small muted" style="margin:0 0 10px;line-height:1.7">Then-lines the compiler understands: ${(S.builtin_steps||[]).filter(x=>x.length<60).map(x=>`<code>${esc(x)}</code>`).join(" · ")}. Given and When lines come from your step definitions (checks/steps.py).</div>`:""}
+      ${originSummary(g)}
       ${g.scenarios.map((sc,i)=>`<div class="agentcard" style="margin-bottom:10px" data-sc="${i}">
         <div class="row">${sc.kind==="Background"?`<b class="small">Background</b><span class="grow small muted">runs before every scenario</span><input type="hidden" data-scname value="${esc(sc.name)}">`
-          :`<b class="small">Scenario</b><input class="grow" data-scname value="${esc(sc.name)}" placeholder="what this example shows, e.g. no name greets the world">`}<button class="x" data-scdel title="Remove this ${sc.kind==="Background"?"background":"scenario"}">✕</button></div>
+          :`<b class="small">Scenario</b><input class="grow" data-scname value="${esc(sc.name)}" placeholder="what this example shows, e.g. no name greets the world">`}${scenChip(sc).replace("__I__", i)}<button class="x" data-scdel title="Remove this ${sc.kind==="Background"?"background":"scenario"}">✕</button></div>
         ${sc.steps.map((st,j)=>`<div class="row" data-st="${j}"><select data-kw>${KW.map(k=>`<option ${k===st.kw?"selected":""}>${k}</option>`).join("")}</select>
           <input class="grow" data-txt value="${esc(st.text)}" list="stephints"><button class="x" data-up title="Move up">↑</button><button class="x" data-stdel title="Remove">✕</button></div>`).join("")}
         <div class="row"><a class="small" data-stadd>+ add a step</a></div></div>`).join("") || `<div class="small muted" style="margin:8px 0 14px">No scenarios yet. Add one: an example input and what must happen.${simple?` <button id="askscen" class="primary" style="margin-left:6px">Ask the agent to write them</button>`:" Or ask your agent to write them while you design."}</div>`}
@@ -592,6 +601,9 @@ function renderScenarios(d, content, kept){
       el.querySelector("[data-stadd]").onclick = ()=>{ read(); const n = g.scenarios[i].steps.length; g.scenarios[i].steps.push({kw: n===0?"Given":n===1?"When":"Then", text:""}); redraw(); };
       el.querySelectorAll("[data-st]").forEach((r,j)=>{ r.querySelector("[data-stdel]").onclick = ()=>{ read(); g.scenarios[i].steps.splice(j,1); redraw(); };
         r.querySelector("[data-up]").onclick = ()=>{ read(); if(j){ const st = g.scenarios[i].steps; [st[j-1], st[j]] = [st[j], st[j-1]]; redraw(); } }; }); });
+    content.querySelectorAll("[data-keep]").forEach(b=>b.onclick=()=>{ read(); const sc = g.scenarios[+b.dataset.keep]; sc.tags = (sc.tags||[]).filter(t=>t!=="assumed").concat("stated"); save(writeGherkin(g, d.name)); });
+    if($("keepall")) $("keepall").onclick = ()=>{ read(); g.scenarios.forEach(sc=>{ if((sc.tags||[]).includes("assumed")) sc.tags = sc.tags.filter(t=>t!=="assumed").concat("stated"); }); save(writeGherkin(g, d.name)); };
+    if($("whichmine")) $("whichmine").onclick = async ()=>{ if(await sendToAgent(`In design/${d.name}.feature, tag every scenario: @stated if it follows from something I actually said, @assumed if you extrapolated it. Don't change the scenarios themselves, and say which ones you guessed.`)) toast("Asked the agent: tags will appear as it writes them.", 7000); };
     if($("askscen")) $("askscen").onclick = async ()=>{ if(await sendToAgent(`Write BDD scenarios for this design in design/${d.name}.feature (Gherkin: Feature, then Scenario with Given/When/Then). Cover every branch of each decision and every rule, using the compiler's built-in Then phrases where they fit. Keep the feature file's name equal to the flow's name.`)) toast("Asked the agent: the scenarios will appear here as it writes them.", 7000); };
     $("scadd").onclick = ()=>{ read(); g.scenarios.push({name:"", tags:[], steps:[{kw:"Given", text:""},{kw:"When", text:""},{kw:"Then", text:""}]}); redraw(); };
     $("scsave").onclick = ()=>{ read(); save(writeGherkin(g, d.name)); };
@@ -1048,19 +1060,36 @@ function selectSimple(d, id){
       ${step.inner ? `<button class="primary" id="openinner">Open inside</button>` : `<button id="askinner" title="The agent writes this step's own flow as a draft">Ask the agent to break it down</button>`}</div>
     ${step.inner ? `<div class="small muted">Has an inner flow: ${esc(step.inside||"")}</div>` : ""}
     <div class="small" style="margin-top:6px">${(step.rules||[]).length ? "Rules: " + step.rules.map((r,i)=>`<div>· ${esc(r)} <a data-rmrule="${i}" title="Remove this rule">✕</a></div>`).join("") : `<span class="muted">No rules on this step yet.</span>`}</div>
-    <div class="small" style="margin-top:6px;display:flex;gap:14px;flex-wrap:wrap"><a id="stren">Rename</a><a id="stadd">Add a step after</a><a id="stline">Draw a line to…</a><a id="strule">Add a rule</a><a id="stdec">${step.decision?"Make it a plain step":"Make it a decision"}</a><a id="stdel">Remove</a></div>`;
+    <div class="small" style="margin-top:6px;display:flex;gap:14px;flex-wrap:wrap"><a id="stren">Rename</a><a id="stadd">Add a step after</a><a id="strule">Add a rule</a><a id="stdec">${step.decision?"Make it a plain step":"Make it a decision"}</a><a id="stdel">Remove</a></div>`;
   const ed = (body, ok) => act(()=>api(`/api/flow/${d.name}/edit`, body), ok);
   if($("stren")) $("stren").onclick = ()=>{ const v = prompt("New name for this step", step.label); if(v && v.trim() && v!==step.label) ed({op:"rename_step", step:id, label:v.trim()}, "Renamed"); };
   if($("stadd")) $("stadd").onclick = ()=>{ const v = prompt(`New step after "${step.label}"`); if(v && v.trim()) ed({op:"add_step", label:v.trim(), after:id, decision:false}, "Step added"); };
   if($("strule")) $("strule").onclick = ()=>{ const v = prompt(`A rule for "${step.label}" (plain words, or: check <step>: <expression>)`); if(v && v.trim()) ed({op:"add_rule", step:id, text:v.trim()}, "Rule added"); };
-  if($("stline")) $("stline").onclick = ()=>{ const v = prompt(`Draw a line from "${step.label}" to which step? (type its name)\n${d.steps.filter(x=>x.id!==id).map(x=>"· "+x.label).join("\n")}`); if(!v || !v.trim()) return;
-    const t = d.steps.find(x=>x.label.toLowerCase()===v.trim().toLowerCase() || x.id===v.trim()); if(!t){ toast(`No step called "${v.trim()}"`); return; }
-    const lab = prompt("Label on the line (optional, e.g. yes / no)") || ""; ed({op:"connect", from:id, to:t.id, label:lab.trim()}, "Line drawn"); };
   if($("stdec")) $("stdec").onclick = ()=>ed({op:"set_decision", step:id, value:!step.decision}, "Changed");
   if($("stdel")) $("stdel").onclick = ()=>{ if(confirm(`Remove "${step.label}" and its rules? Its neighbours get connected to each other.`)) { simpleSel = null; ed({op:"remove_step", step:id}, "Step removed"); } };
   bar.querySelectorAll("[data-rmrule]").forEach(a=>a.onclick = ()=>ed({op:"remove_rule", step:id, text:step.rules[+a.dataset.rmrule]}, "Rule removed"));
   if($("openinner")) $("openinner").onclick = ()=>{ simpleAt = step.inner; simpleSel = null; renderSimpleBar(); renderSimpleDesign(true); };
   if($("askinner")) $("askinner").onclick = async ()=>{ if(await sendToAgent(`Break down the step "${step.label}" into its own inner flow: write design/${path}.mmd (first line "%% flow: ${d.name}.${id}") with its own steps, arrows and rules, as a draft. Keep the rest of the design as it is.`)) toast("Asked the agent: the inner flow will show up on this step as it writes it.", 8000); };
+}
+
+function wireEdit(d, content){
+  const ed = (body, ok) => act(()=>api(`/api/flow/${d.name}/edit`, body), ok);
+  const add = dec => { const v = prompt(dec ? "The question this decision asks (e.g. Ontology valid?)" : "Name of the new step"); if(v && v.trim()) ed({op:"add_step", label:v.trim(), after:simpleSel||"", decision:dec, ...(simpleSel?{}:{insert:false})}, "Added"); };
+  if($("addbox")) $("addbox").onclick = ()=>add(false); if($("adddec")) $("adddec").onclick = ()=>add(true);
+  const idOf = el => { const n = el && el.closest && el.closest(".node"); const m = n && n.id.match(/flowchart-(.+)-\d+$/); return m ? m[1] : null; };
+  let from = null;
+  content.querySelectorAll(".node").forEach(n=>{ n.style.cursor = "grab"; n.onmousedown = e=>{ from = idOf(n); n.classList.add("sel"); e.preventDefault(); }; });
+  content.onmouseover = e=>{ content.querySelectorAll(".node.target").forEach(x=>x.classList.remove("target")); if(from){ const t = idOf(e.target); if(t && t!==from) e.target.closest(".node").classList.add("target"); } };
+  document.onmouseup = e=>{ const a = from; from = null; content.querySelectorAll(".node.target").forEach(x=>x.classList.remove("target")); if(!a) return;
+    const b = idOf(document.elementFromPoint(e.clientX, e.clientY)); if(!b || b===a) return;
+    const step = d.steps.find(x=>x.id===a); const lab = step && step.decision ? (prompt("Label for this line (e.g. yes / no)") || "") : "";
+    ed({op:"connect", from:a, to:b, label:lab.trim()}, "Line drawn"); };
+  content.querySelectorAll(".edgePaths path").forEach(p=>{ const m = (p.getAttribute("class")||"").match(/LS-(\S+) LE-(\S+)/); if(!m) return; const [, f, t] = m;
+    const hit = p.cloneNode(); hit.removeAttribute("id"); hit.style.cssText = "stroke:transparent;stroke-width:14px;fill:none;cursor:pointer"; hit.setAttribute("marker-end",""); p.parentNode.appendChild(hit);
+    hit.onclick = e=>{ e.stopPropagation(); const bar = $("stepbar"); const nm = id=>(d.steps.find(x=>x.id===id)||{}).label||id;
+      bar.innerHTML = `<div class="row" style="gap:10px"><b>${esc(nm(f))} → ${esc(nm(t))}</b><span class="grow"></span><a id="elab">Label</a><a id="edel">Remove this line</a></div>`;
+      $("elab").onclick = ()=>{ const v = prompt("Label for this line (empty to clear)"); if(v!==null) ed({op:"label_arrow", from:f, to:t, label:v.trim()}, "Labelled"); };
+      $("edel").onclick = ()=>ed({op:"disconnect", from:f, to:t}, "Line removed"); }; });
 }
 function stepsOfText(text){ const ids = new Set(); for(const line of (text||"").split("\n")){ if(line.trim().startsWith("%%")) continue;
   for(const m of line.matchAll(/(?:^|[\s>&-])([A-Za-z_]\w*)\s*[\[\{\(]/g)) ids.add(m[1]); }
@@ -1086,12 +1115,12 @@ function renderSimpleBar(){
       `<button data-art="${k}" class="${simpleArt===k?"on":""}">${l}</button>`).join("")}</span>
     ${simpleArt==="flow"?`<span class="vsw" title="What to show: the changes since the last build, the draft as it will be built, or the built design">${[["changes","Changes"],["draft","Draft"],["built",`Built${last?" v"+last.number:""}`]].map(([k,l])=>
       `<button data-v="${k}" class="${view===k?"on":""}" ${(k==="built"&&!d.built)?"disabled":""}>${l}</button>`).join("")}</span>`:""}
-    ${simpleArt==="flow"?`<button id="simpleedit" class="${simpleEdit?"on":""}" title="Edit the draft's Mermaid by hand, with a live preview. Or click a step to edit it.">${simpleEdit?"Done editing":"Edit"}</button>`:""}
+    ${simpleArt==="flow"?`<button id="simpleedit" class="${simpleEdit?"on":""}" title="Edit the flow: add boxes, drag from one box onto another to draw a line, click a line to relabel or remove it">${simpleEdit?"Done editing":"Edit"}</button>`:""}
     <span class="st" title="${esc(st.title || st.text)}">${esc(st.text)}</span>
     <button class="primary" id="simplego" ${st.off?"disabled":""}>${esc(st.btn)}</button>`;
   el.querySelectorAll("[data-art]").forEach(b=>b.onclick=()=>{ simpleArt = b.dataset.art; store.set("simpleArt", simpleArt); renderSimpleBar(); renderSimpleDesign(true); });
   el.querySelectorAll("[data-v]").forEach(b=>b.onclick=()=>{ simpleView = b.dataset.v; store.set("simpleView", simpleView); renderSimpleBar(); renderSimpleDesign(true); });
-  if($("simpleedit")) $("simpleedit").onclick = ()=>{ const t = $("srctext"); if(simpleEdit && t && t.dataset.dirty && !confirm("Drop your unsaved edits?")) return; simpleEdit = !simpleEdit; if(simpleEdit) simpleView = "draft"; renderSimpleBar(); renderSimpleDesign(true); };
+  if($("simpleedit")) $("simpleedit").onclick = ()=>{ simpleEdit = !simpleEdit; if(simpleEdit) simpleView = "draft"; renderSimpleBar(); renderSimpleDesign(true); };
   $("simplego").onclick = ()=>{ if(st.act==="build") simpleBuild(); else if(st.act==="save") openApprove(); };
 }
 function simpleSource(d, view){
@@ -1121,31 +1150,19 @@ let simpleSeq = 0, simpleSig = "";
 function renderSimpleDesign(force){
   if(simpleRoot !== S?.root){ simpleRoot = S?.root; simpleAt = null; simpleSel = null; }
   const d = curD(), content = $("content"); $("editrow").classList.add("noinsp");
-  if(simpleEdit && !force && $("srctext")?.dataset.dirty) return;  // never replace what they're typing
   const sig = d ? JSON.stringify([S.root, simpleAt, simpleEdit, d.name, d.text, JSON.stringify(d.steps.map(x=>[x.id,x.inner,(x.rules||[]).length])), d.built_text, d.changes, d.error, d.check?.passed, d.steps?.length, simpleView, simpleArt, d.feature, document.documentElement.dataset.theme || ""]) : "";
   if(!force && sig === simpleSig && content.querySelector("#canvas, .emptyd, .empty")) return;  // nothing about the design changed
   simpleSig = sig;
   if(!d){ content.innerHTML = `<div class="empty">This project has no design file yet.</div>`; return; }
   if(d.error){ content.innerHTML = `<div class="empty">This design has an error:<br><code>${esc(d.error)}</code><br>Ask your agent to fix it, or open the file.</div>`; return; }
   if(simpleArt==="scenarios"){ renderScenarios(d, content); return; }
-  if(simpleEdit){
-    content.innerHTML = `<div class="simpletitle">${d.layer?`<span class="crumbs">${simpleCrumbs(d)}</span> · `:""}Editing the draft by hand</div><div class="split"><div class="canvas" id="canvas"></div><div class="textwrap"><textarea class="src" id="srctext" spellcheck="false"></textarea><div class="bar row"><button class="primary" id="savetext">Save</button><span class="small muted" id="edmsg">Mermaid flowchart. Rules: <code>%% rule step_id: …</code></span></div></div></div>`;
-    content.querySelectorAll("a[data-at]").forEach(a=>a.onclick=()=>{ simpleAt = a.dataset.at === flowD().name ? null : a.dataset.at; simpleEdit = false; renderSimpleBar(); renderSimpleDesign(true); });
-    const t = $("srctext"); t.value = d.text; let timer = 0, n = 0;
-    const preview = ()=>{ const my = ++n, txt = t.value, dd = {...d, text: txt, steps: stepsOfText(txt)};
-      mermaid.render("se"+my+"_"+Date.now(), simpleSource(dd, "draft")).then(({svg})=>{ if(my===n && $("canvas")){ $("canvas").innerHTML = svg; $("edmsg").textContent = "Mermaid flowchart. Rules: %% rule step_id: …"; } })
-        .catch(()=>{ if(my===n && $("edmsg")) $("edmsg").textContent = "This doesn't draw yet: check the arrows and brackets."; }); };
-    t.oninput = ()=>{ t.dataset.dirty = "1"; clearTimeout(timer); timer = setTimeout(preview, 350); };
-    t.addEventListener("keydown", e=>{ if((e.metaKey||e.ctrlKey) && e.key==="s"){ e.preventDefault(); $("savetext").click(); } });
-    $("savetext").onclick = ()=>act(()=>api(`/api/flow/${d.name}/text`, {text:t.value}).then(r=>{ delete t.dataset.dirty; return r; }), "Saved to the draft");
-    preview(); return; }
   if(!d.steps.length && !d.built){
     content.innerHTML = `<div class="emptyd"><div id="existingcode"></div><h2>Nothing designed yet</h2>
       <div class="muted" style="line-height:1.55">Start talking to ${esc(agentName())} below: what you want to build, what to look into first. As you agree on things it writes them here, and you can edit them too.</div></div>`;
     offerExistingCode(content.querySelector("#existingcode")); return; }
   const view = (d.built || simpleView!=="built") ? simpleView : "changes", seq = ++simpleSeq;
   const title = {changes: d.built ? `Draft compared with the built design` : `Nothing has been built from this design yet: all of it is new`, draft:`The draft: what the next build will make`, built:`The built design: what the code was generated from`}[view];
-  content.innerHTML = `<div class="simpletitle">${d.layer?`<span class="crumbs">${simpleCrumbs(d)}</span> · `:""}${esc(title)}</div><div class="canvas" id="canvas"></div><div class="chg" id="stepbar" style="margin-top:0;border-top:1px solid var(--line)"></div>${view==="changes"?`<div class="chg" id="chg"></div>`:""}`;
+  content.innerHTML = `<div class="simpletitle">${d.layer?`<span class="crumbs">${simpleCrumbs(d)}</span> · `:""}${esc(title)}</div>${simpleEdit?`<div class="row" id="edtools" style="padding:6px 12px;gap:8px;align-items:center"><button id="addbox">+ Step</button><button id="adddec">+ Decision</button><span class="small muted">Drag from one box onto another to draw a line. Click a line to label or remove it.</span></div>`:""}<div class="canvas" id="canvas"></div><div class="chg" id="stepbar" style="margin-top:0;border-top:1px solid var(--line)"></div>${view==="changes"?`<div class="chg" id="chg"></div>`:""}`;
   content.querySelectorAll("a[data-at]").forEach(a=>a.onclick=()=>{ simpleAt = a.dataset.at === flowD().name ? null : a.dataset.at; simpleSel = null; renderSimpleBar(); renderSimpleDesign(true); });
   if(view==="changes"){ const chg = content.querySelector("#chg"); const items = d.changes || [];
     chg.innerHTML = items.length ? items.map(c=>{ const k = /^(add|new)/i.test(c) ? "a" : /^(remove|delete)/i.test(c) ? "r" : "c";
@@ -1154,7 +1171,7 @@ function renderSimpleDesign(force){
       content.querySelectorAll(".node").forEach(node=>{ const m = node.id.match(/flowchart-(.+)-\d+$/); if(!m) return; const id = m[1], step = d.steps.find(x=>x.id===id); if(!step) return;
         node.style.cursor = "pointer"; node.onclick = e=>{ e.stopPropagation(); selectSimple(d, id); };
         node.ondblclick = ()=>{ if(step.inner){ simpleAt = step.inner; simpleSel = null; renderSimpleBar(); renderSimpleDesign(true); } }; });
-      selectSimple(d, d.steps.some(x=>x.id===simpleSel) ? simpleSel : null); })
+      selectSimple(d, d.steps.some(x=>x.id===simpleSel) ? simpleSel : null); if(simpleEdit) wireEdit(d, content); })
     .catch(e=>{ const c = content.querySelector("#canvas"); if(c) c.innerHTML = `<div class="empty">Could not draw: ${esc(e.message||e)}</div>`; });
 }
 async function startAgentTerminal(restart){
