@@ -160,6 +160,10 @@ class _Handler(BaseHTTPRequestHandler):
                 _P._agent_cache = None
                 self._json({"connected": credentials.connected()})
                 return
+            if parts[:2] == ["api", "auto-compile"]:  # compile by itself whenever the code or checks drift from the last compile
+                self.app.project.set_config(auto_compile=bool(body.get("on")))
+                self._json({"auto_compile": bool(body.get("on"))})
+                return
             if parts[:2] == ["api", "studio-layout"]:  # box positions: studio-only, kept in .espalier/studio.json
                 self._json({"studio": self.app.project.set_layout(str(body["flow"]), body.get("layout") or {})})
                 return

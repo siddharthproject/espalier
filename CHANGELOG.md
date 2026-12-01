@@ -6,6 +6,11 @@ comes from where there is one.
 ## 2026-12-01 · Design and build with your agent, held to the design
 
 ### Added
+- **One lifecycle, read from watermarks.** The studio now shows only the step that is due. Design moved since the code was
+  built: **Build N changes**. Code, checks or design moved since the last compile: **Compile** (or turn on *Compile
+  automatically* and it runs by itself). Everything in step: no Build, no Compile, just "Built and compiled ✓" (and **Save
+  version** if unsaved). "Built" is the design the code last compiled against, no longer the last saved version, so a
+  project whose code already has a marker for every step no longer asks you to build it again.
 - **Changes view keeps the stage colours.** Boxes stay blue / green / red (with the yellow triangle); only what changed since the
   last saved version gets a coloured outline (purple added, pink updated, orange removed). With no saved version there is
   nothing to compare, so no diff is drawn: before, every box looked "added" and hid the compile result.

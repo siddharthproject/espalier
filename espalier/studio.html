@@ -1194,16 +1194,24 @@ function stepsOfText(text){ const ids = new Set(); for(const line of (text||"").
   for(const m of line.matchAll(/(?:^|[\s>&-])([A-Za-z_]\w*)\s*[\[\{\(]/g)) ids.add(m[1]); }
   return [...ids].map(id=>({id, decisions:[], origin:"stated", inner:null})); }
 function simpleState(){
-  const d = flowD(); if(!d) return {text:"", btn:"Build", off:true};
-  if((S.design_problems||[]).length) return {text:"Design needs fixing: ask your agent", title:S.design_problems.join("\n"), btn:"Build", off:true};
-  const n = (d.changes||[]).length, last = S.versions && S.versions[0], b = S.build.status;
-  const compiled = !!d.check?.passed;
-  if(!d.steps.length && !d.built) return {text:"Nothing designed yet", btn:"Build", off:true};
-  if(["running","compiling","checking"].includes(b)) return {text:"Building…", btn:"Building…", off:true};
-  if(b==="waiting_for_agent") return {text:"The agent is building", btn:"Building…", off:true};
-  if(!d.built) return {text:`New: ${d.steps.length} steps, not built yet`, btn: n ? `Build ${n} change${n>1?"s":""}` : "Build", act:"build"};
-  if(n) return {text:`${n} change${n>1?"s":""} since v${last?.number ?? "?"}`, btn:`Build ${n} change${n>1?"s":""}`, act:"build"};
-  return {text: compiled ? (S.unsaved ? "Compiled ✓ · not saved as a version yet" : `Compiled ✓ · saved as v${last?.number ?? "?"}`) : "Built · not compiled yet", btn:"Built", off:true};
+  // one lifecycle, read from the project's watermarks: design -> built -> compiled -> saved. Only the step that is due shows.
+  const d = flowD(), y = S.sync || {}, b = S.build.status, last = S.versions && S.versions[0], busy = ["running","compiling","checking","waiting_for_agent"].includes(b);
+  if(!d) return {text:"", off:true};
+  if((S.design_problems||[]).length) return {text:"Design needs fixing: ask your agent", title:S.design_problems.join("\n")};
+  if(!d.steps.length && !y.has_code) return {text:"Nothing designed yet"};
+  if(["running","compiling","checking"].includes(b)) return {text:"Building…"};
+  if(b==="waiting_for_agent") return {text:"The agent is building"};
+  const n = y.design_changes || 0, saved = S.unsaved ? "not saved as a version yet" : `saved as v${last?.number ?? "?"}`;
+  if(y.design_drift) return {text: !y.has_code ? `New: ${d.steps.length} steps, not built yet` : `${n} design change${n===1?"":"s"} not built yet`, build: n && y.has_code ? `Build ${n} change${n>1?"s":""}` : "Build"};
+  if(!y.compile_fresh) return {text: y.auto_compile ? "Compiling the changes…" : "The code or checks changed since the last compile", compile: !y.auto_compile};
+  if(!y.compile_passed) return {text:"Compiled: it found problems (see the red boxes)"};
+  return {text:`Built and compiled ✓ · ${saved}`, save: !!S.unsaved && !busy};
+}
+let autoKey = "", autoBusy = false;
+async function maybeAutoCompile(){  // with auto-compile on, a drift from the last compile triggers a compile
+  const y = S.sync || {}; if(!y.auto_compile || y.design_drift || y.compile_fresh || !y.has_code || autoBusy || autoKey === y.key || busy) return;
+  autoKey = y.key; autoBusy = true;
+  try{ for(const f of S.flows.filter(x=>!x.layer)) await api(`/api/flow/${encodeURIComponent(f.name)}/check`); lastState = ""; await load(true); } catch(e){ toast("Auto-compile failed: "+(e.message||e)); } finally { autoBusy = false; }
 }
 function renderDesignRequest(){
   const r = (S.design_changes||{}).request, pending = r && r.status==="pending"; let b = $("dcreq");
@@ -1220,22 +1228,25 @@ function renderSimpleBar(){
   const nsc = ((d.feature||"").match(/^\s*Scenario/gm) || []).length;
   el.innerHTML = `<span class="vsw" title="The two artifacts: the flow (steps and rules) and its scenarios (behavior examples in Gherkin)">${[["flow","Flow"],["scenarios",`Scenarios${nsc?" ("+nsc+")":""}`]].map(([k,l])=>
       `<button data-art="${k}" class="${simpleArt===k?"on":""}">${l}</button>`).join("")}</span>
-    ${simpleArt==="flow"?`<span class="vsw" title="What to show: the changes since the last build, the draft as it will be built, or the built design">${[["changes","Changes"],["draft","Draft"],["built",`Built${last?" v"+last.number:""}`]].map(([k,l])=>
+    ${simpleArt==="flow"?`<span class="vsw" title="What to show: the changes since the last build, the draft as it will be built, or the built design">${[["changes","Changes"],["draft","Draft"],["built","Built"]].map(([k,l])=>
       `<button data-v="${k}" class="${view===k?"on":""}" ${(k==="built"&&!d.built)?"disabled":""}>${l}</button>`).join("")}</span>`:""}
     ${simpleArt==="flow"?`<button id="simpleedit" class="${simpleEdit?"on":""}" title="Edit the flow: add boxes, drag from one box onto another to draw a line, click a line to relabel or remove it">${simpleEdit?"Done editing":"Edit"}</button>`:""}
     <select id="dcmode" title="When the agent can't build something as designed: ask you first, or accept its design change automatically" style="max-width:150px">${[["ask","Ask before design changes"],["auto","Auto-accept design changes"]].map(([k,l])=>`<option value="${k}" ${((S.design_changes||{}).mode||"ask")===k?"selected":""}>${l}</option>`).join("")}</select>
+    <select id="accmode" title="Compile: by itself whenever the code or checks drift from the last compile, or with a button" style="max-width:130px">${[["manual","Compile with a button"],["auto","Compile automatically"]].map(([k,l])=>`<option value="${k}" ${((S.sync||{}).auto_compile?"auto":"manual")===k?"selected":""}>${l}</option>`).join("")}</select>
     <span class="st" title="${esc(st.title || st.text)}">${esc(st.text)}</span>
-    <button class="primary" id="simplego" ${st.off?"disabled":""}>${esc(st.btn)}</button>
-    <button id="simplecompile" ${(d.steps.some(x=>x.has_code) && !["running","compiling","checking","waiting_for_agent"].includes(S.build.status)) ? "" : "disabled"} title="Run the compiler on the code now: it turns the boxes green or red. Separate from building and from saving.">Compile</button>
-    <button id="simplesave" ${(d.check?.passed && S.unsaved && !["running","compiling","checking","waiting_for_agent"].includes(S.build.status)) ? "" : "disabled"} title="Record the design and code as they are now, so you can come back to it. Separate from compiling.">Save version</button>`;
+    ${st.build?`<button class="primary" id="simplego">${esc(st.build)}</button>`:""}
+    ${st.compile?`<button class="primary" id="simplecompile" title="The code or checks changed since the last compile: run the compiler now. It turns the boxes green or red.">Compile</button>`:""}
+    ${st.save?`<button class="primary" id="simplesave" title="Record the design and code as they are now, so you can come back to it. Separate from compiling.">Save version</button>`:""}`;
   el.querySelectorAll("[data-art]").forEach(b=>b.onclick=()=>{ simpleArt = b.dataset.art; store.set("simpleArt", simpleArt); renderSimpleBar(); renderSimpleDesign(true); });
   el.querySelectorAll("[data-v]").forEach(b=>b.onclick=()=>{ simpleView = b.dataset.v; store.set("simpleView", simpleView); renderSimpleBar(); renderSimpleDesign(true); });
   renderDesignRequest();
   $("dcmode").onchange = e=>act(()=>api("/api/design-changes", {mode:e.target.value}), e.target.value==="auto" ? "Design changes during a build are accepted automatically" : "The agent will ask before changing the design during a build");
   if($("simpleedit")) $("simpleedit").onclick = ()=>{ simpleEdit = !simpleEdit; if(simpleEdit) simpleView = "draft"; renderSimpleBar(); renderSimpleDesign(true); };
-  $("simplego").onclick = ()=>{ if(st.act==="build") simpleBuild(); };
-  $("simplecompile").onclick = ()=>act(async ()=>{ for(const f of S.flows.filter(x=>!x.layer)) await api(`/api/flow/${encodeURIComponent(f.name)}/check`); }, "Compiled");
-  $("simplesave").onclick = ()=>openApprove();
+  if($("simplego")) $("simplego").onclick = ()=>simpleBuild();
+  if($("simplecompile")) $("simplecompile").onclick = ()=>act(async ()=>{ for(const f of S.flows.filter(x=>!x.layer)) await api(`/api/flow/${encodeURIComponent(f.name)}/check`); }, "Compiled");
+  if($("simplesave")) $("simplesave").onclick = ()=>openApprove();
+  if($("accmode")) $("accmode").onchange = e=>act(()=>api("/api/auto-compile", {on:e.target.value==="auto"}), e.target.value==="auto" ? "Compiles by itself when the code drifts" : "Compile with the button");
+  maybeAutoCompile();
 }
 function simpleSource(d, view){
   const saved = lens; let src;

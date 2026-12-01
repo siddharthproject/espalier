@@ -328,3 +328,21 @@ def test_a_step_with_code_is_marked_even_without_a_saved_version_or_compile(proj
     _write_code(project)
     entry = project._design_entry("orders", None)
     assert all(s["has_code"] for s in entry["steps"]) and entry["built"] is False
+
+
+def test_sync_says_what_is_due_from_the_watermarks(project: Project):
+    _design_orders(project)
+    s = project.sync()
+    assert s["design_drift"] and not s["has_code"]                      # nothing built yet: build
+    _write_code(project)
+    s = project.sync()
+    assert not s["design_drift"] and s["compile_drift"]                 # code with a marker for every step: built, not compiled yet
+    assert project.check("orders")["passed"]
+    s = project.sync()
+    assert not s["design_drift"] and s["compile_fresh"] and s["compile_passed"]  # built and compiled: nothing is due
+    (project.root / "src" / "orders.py").write_text(CODE + "\n# touched\n")
+    s = project.sync()
+    assert not s["design_drift"] and not s["compile_fresh"] and s["compile_drift"]  # the code moved: compile
+    assert project.check("orders")["passed"] and project.sync()["compile_fresh"]
+    project.edit("orders", "add_rule", step="save", text="saves the total")
+    assert project.sync()["design_drift"] and project.sync()["design_changes"] == 1  # the design moved: build

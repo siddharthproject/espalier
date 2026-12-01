@@ -426,7 +426,7 @@ class Project:
 
     # --- checking -------------------------------------------------------------------
 
-    def inputs_key(self, flow: str, cases: int | None = None) -> str:
+    def inputs_key(self, flow: str, cases: int | None = None, compiler: bool = True) -> str:
         """A hash of everything a compile of this flow depends on: its designs, the code, the checks, the compiler
         tests, the case count, the Python version and the compiler itself. Same key, same receipt."""
         import hashlib
@@ -437,7 +437,8 @@ class Project:
         files += [self.root / self.config[k] for k in ("rules", "harness", "steps")]
         code = self.root / self.config["code"]
         files += sorted(code.rglob("*.py")) if code.is_dir() else [code]
-        files += sorted((PACKAGE_ROOT / "espalier").glob("*.py"))
+        if compiler:
+            files += sorted((PACKAGE_ROOT / "espalier").glob("*.py"))
         for f in files:
             if f.is_file() and "__pycache__" not in f.parts:
                 h.update(str(f).encode() + b"\0" + f.read_bytes() + b"\0")
@@ -445,6 +446,64 @@ class Project:
         return h.hexdigest()[:20]
 
     def check(self, flow: str, cases: int | None = None, mutate: bool | None = None, fresh: bool = False) -> dict[str, Any]:
+        """Compile one flow (see ``_check_flow``); a compile that passes marks this design as the one the code is built from."""
+        summary = self._check_flow(flow, cases, mutate, fresh)
+        if summary.get("passed") and "error" not in summary:
+            self._mark_built(flow)
+        return summary
+
+    # --- the watermark: what the code was built against, and whether anything has drifted since ---
+
+    def _built_dir(self) -> Path:
+        return self.state / "build" / "built"
+
+    def _mark_built(self, flow: str) -> None:
+        """Remember the design (flow, inner layers, scenarios) a compile just verified the code against."""
+        folder = self._built_dir()
+        folder.mkdir(parents=True, exist_ok=True)
+        for name in [flow, *self.layers(flow)]:
+            if self.design_path(name).exists():
+                (folder / f"{name}.mmd").write_text(self.design_path(name).read_text())
+        feature = self.design_path(flow).with_suffix(".feature")
+        if feature.exists():
+            (folder / f"{flow}.feature").write_text(feature.read_text())
+
+    def baseline_text(self, name: str) -> str | None:
+        """The design the code was last built and compiled against; else the last saved version's."""
+        snapshot = self._built_dir() / f"{name}.mmd"
+        return snapshot.read_text() if snapshot.exists() else self.built_text(name)
+
+    def _baseline(self, name: str) -> Design | None:
+        text = self.baseline_text(name)
+        return parse_design(text) if text else None
+
+    def changes_since_built(self, name: str) -> list[str]:
+        base = self._baseline(name)
+        if not self.design_path(name).exists():
+            return [f"Remove the inner layer '{name}'"] if base else []
+        return diff_designs(base, self.draft(name)).summary(base, self.draft(name))
+
+    def sync(self) -> dict[str, Any]:
+        """Where the project stands: has the design moved since the code was built (needs a build), have the code,
+        checks or compiler moved since the last compile (needs a compile), or is everything in step."""
+        import hashlib
+        flows = self.flows()
+        fresh = bool(flows) and all(self._source_current(f) for f in flows)  # the compile saw today's design, code and checks
+        passed = fresh and all((self.last_check(f) or {}).get("passed") for f in flows)
+        markers = self.code_markers()
+        for f in flows:  # a project whose code already has a marker for every step was built from this design
+            if not (self._built_dir() / f"{f}.mmd").exists():
+                draft = self._safe(lambda f=f: self.draft(f), None)
+                if draft is not None and draft.node_ids and set(draft.node_ids) <= markers:
+                    self._mark_built(f)
+        changes = sum(len(self._safe(lambda n=n: self.changes_since_built(n), [])) for n in self.designs())
+        has_code = bool(markers)
+        key = hashlib.sha256("|".join(self.inputs_key(f) for f in flows).encode()).hexdigest()[:16]
+        return {"design_changes": changes, "design_drift": changes > 0 or not has_code, "has_code": has_code,
+                "compile_fresh": fresh, "compile_passed": passed, "compile_drift": has_code and not fresh,
+                "auto_compile": bool(self.config.get("auto_compile")), "key": key}
+
+    def _check_flow(self, flow: str, cases: int | None = None, mutate: bool | None = None, fresh: bool = False) -> dict[str, Any]:
         """Compile one flow: run the code against its design. Returns the receipt summary (also saved to disk).
 
         With a mutation gate (``"mutation_gate": 1.0`` in espalier.json, or ``mutate=True``), a compile that passes
@@ -454,13 +513,13 @@ class Project:
         key = self.inputs_key(flow, cases)
         cache = out / "cache.json"
         cached = json.loads(cache.read_text()) if cache.exists() and not fresh else {}
-        if cached.get("key") == key and "summary" in cached:
+        if cached.get("key") == key and "summary" in cached and (out / "receipt.json").exists():
             summary = {**cached["summary"], "cached": True}  # nothing it depends on changed: reuse the compile
         else:
             summary = self._check(flow, cases)
             if "error" not in summary:
                 out.mkdir(parents=True, exist_ok=True)
-                cache.write_text(json.dumps({"key": key, "summary": summary}, default=str))
+                cache.write_text(json.dumps({"key": key, "src_key": self.inputs_key(flow, cases, compiler=False), "summary": summary}, default=str))
         gate = self.config.get("mutation_gate")
         if mutate is True and gate is None:
             gate = 1.0
@@ -1072,6 +1131,14 @@ class Project:
             return []
         return sorted(str(p.relative_to(self.root)) for p in code.rglob("*.py")
                       if "__pycache__" not in p.parts and "raise NotImplementedError(" in p.read_text())
+
+    def _source_current(self, flow: str) -> bool:
+        """The last compile saw this design, code and checks exactly (a newer compiler alone doesn't count as drift)."""
+        cache = self.state / "receipts" / flow / "cache.json"
+        try:
+            return json.loads(cache.read_text()).get("src_key") == self.inputs_key(flow, compiler=False)
+        except (OSError, ValueError):
+            return False
 
     def _compiled_current(self, flow: str) -> bool:
         """The last compile of this flow saw exactly what is on disk now."""
@@ -1932,7 +1999,7 @@ class Project:
             "tests": self._safe(self.tests, []), "builtin_steps": BUILTIN_PHRASES,
             "lifecycle": self._safe(self.lifecycle, None), "agent_status": self.agent_status(),
             "design_problems": self._safe(self.design_format_problems, []),
-            "studio": self.studio_data(),
+            "studio": self.studio_data(), "sync": self._safe(self.sync, {}),
             "unsaved": bool(self._safe(self._changed_files, [])),  # something differs from the last saved version
             "design_changes": {"mode": self.design_change_mode(), "request": self.design_request()},
             "talked": (self.state / "chat" / "design-prompt.md").exists(),  # a conversation was started here before
@@ -1964,9 +2031,9 @@ class Project:
             return {
                 "name": name, "file": str(self.design_path(name).relative_to(self.root)), "layer": draft.is_layer,
                 "box": self._box_label(name) if draft.is_layer else None,
-                "summary": describe_origins(draft), "text": self.draft_text(name), "built": self.built_text(name) is not None,
-                "built_text": self.built_text(name) or "",
-                "changes": self.changes(name), "diagram": self.diff_diagram(name),
+                "summary": describe_origins(draft), "text": self.draft_text(name), "built": self.baseline_text(name) is not None,
+                "built_text": self.baseline_text(name) or "",
+                "changes": self.changes_since_built(name), "diagram": diff_mermaid(self._baseline(name), draft),
                 "steps": [
                     {"id": n, "label": draft.labels[n], "rules": draft.rules_for(draft.qualify(n)),
                      "has_code": draft.qualify(n) in markers,
