@@ -296,7 +296,8 @@ async function load(force){
   let text;
   try{ text = await (await fetch("/api/state")).text(); }catch{ return; }
   if(text === lastState && !force) return;
-  const typing = ["INPUT","TEXTAREA","SELECT"].includes(document.activeElement?.tagName);
+  const focused = document.activeElement;  // the terminal's hidden input doesn't count: you're talking to the agent, not editing the page
+  const typing = ["INPUT","TEXTAREA","SELECT"].includes(focused?.tagName) && !focused.classList.contains("xterm-helper-textarea");
   const before = S?.root; lastState = text; S = JSON.parse(text);
   document.body.classList.toggle("noproject", !!S.welcome);
   if(S.welcome){ tabs = []; active = -1; renderWelcomeMode(); return; }
@@ -1041,7 +1042,7 @@ function renderSimpleBar(){
       `<button data-v="${k}" class="${view===k?"on":""}" ${(k!=="draft"&&!d.built)?"disabled":""}>${l}</button>`).join("")}</span>
     <span class="st" title="${esc(st.text)}">${esc(st.text)}</span>
     <button class="primary" id="simplego" ${st.off?"disabled":""}>${esc(st.btn)}</button>`;
-  el.querySelectorAll("[data-v]").forEach(b=>b.onclick=()=>{ simpleView = b.dataset.v; store.set("simpleView", simpleView); renderSimpleBar(); renderSimpleDesign(); });
+  el.querySelectorAll("[data-v]").forEach(b=>b.onclick=()=>{ simpleView = b.dataset.v; store.set("simpleView", simpleView); renderSimpleBar(); renderSimpleDesign(true); });
   $("simplego").onclick = ()=>{ if(st.act==="build") simpleBuild(); else if(st.act==="save") openApprove(); };
 }
 function simpleSource(d, view){
@@ -1064,9 +1065,12 @@ function offerExistingCode(host){
       $("dlgtitle").textContent = "Draw the design from this code"; $("dlg").classList.add("on"); renderImportPreview(); };
   }).catch(()=>{});
 }
-let simpleSeq = 0;
-function renderSimpleDesign(){
+let simpleSeq = 0, simpleSig = "";
+function renderSimpleDesign(force){
   const d = flowD(), content = $("content"); $("editrow").classList.add("noinsp");
+  const sig = d ? JSON.stringify([S.root, d.name, d.text, d.built_text, d.changes, d.error, d.check?.passed, d.steps?.length, simpleView, document.documentElement.dataset.theme || ""]) : "";
+  if(!force && sig === simpleSig && content.querySelector("#canvas, .emptyd, .empty")) return;  // nothing about the design changed
+  simpleSig = sig;
   if(!d){ content.innerHTML = `<div class="empty">This project has no design file yet.</div>`; return; }
   if(d.error){ content.innerHTML = `<div class="empty">This design has an error:<br><code>${esc(d.error)}</code><br>Ask your agent to fix it, or open the file.</div>`; return; }
   if(!d.steps.length && !d.built){

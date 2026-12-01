@@ -120,7 +120,8 @@ def test_when_the_agent_stops_during_a_build_the_project_is_compiled_as_the_buil
     p = _new(tmp_path)
     p.save_draft("bill", "%% flow: bill\nflowchart LR\n    add_tip[Add tip]\n")
     p.start_build("handoff")
-    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({"session_id": "t"})))
+    import uuid  # the retry counter lives in the temp folder, keyed by session id: use a fresh one
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({"session_id": uuid.uuid4().hex})))
     assert connect.run_stop_check("build", tmp_path) == 2          # no code yet: the agent is sent back to work
     assert p.build_state().status == "failed"
 
@@ -137,3 +138,12 @@ def test_a_design_conversation_defaults_the_stage_to_design_unless_a_build_is_ru
     p.start_build("handoff")
     allowed = guard({"tool_name": "Write", "tool_input": {"file_path": "src/app.py", "content": "x"}}, stage="auto", root=str(tmp_path))
     assert allowed.allow and allowed.stage == "build"
+
+
+def test_a_flow_renamed_inside_its_file_is_flagged_for_the_agent_to_fix(tmp_path):
+    p = _new(tmp_path)
+    p.save_draft("bill", "%% flow: bill\nflowchart LR\n    a[A]\n")
+    assert p.design_format_problems() == []
+    (tmp_path / "design" / "bill.mmd").write_text("%% flow: memorize\nflowchart LR\n    a[A]\n")
+    problems = p.design_format_problems()
+    assert any("says `%% flow: memorize` but the file is for the flow `bill`" in x for x in problems)

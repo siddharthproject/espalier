@@ -46,6 +46,10 @@ comes from where there is one.
   and anywhere outside the project are off limits. While building, the design is frozen.
 
 ### Fixed
+- The design didn't redraw while you were talking to the agent: the page skips redrawing while you type in a text
+  box, and the terminal counted as one. It now redraws the design when it changes, with the terminal focused.
+- An agent that renamed a flow inside its file (`%% flow: x` in `y.mmd`) made the file and flow disagree. It is now
+  flagged when the agent ends its turn, and the agent is told to keep them equal.
 - When an agent finished a build, the compile gate crashed and silently did nothing (an `else:` had been dropped from
   the stop hook). It now compiles the build and returns failures to the agent; a test covers it.
 

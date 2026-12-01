@@ -693,9 +693,14 @@ class Project:
         for flow in self.flows():
             for name in [flow, *self._safe(lambda: self.layers(flow), [])]:
                 try:
-                    self.draft(name)
+                    named = self.draft(name).flow
                 except (DesignError, WorkspaceError) as exc:
                     problems.append(f"{self.design_path(name).relative_to(self.root)} isn't a valid design: {exc}")
+                    continue
+                if named != name:
+                    path = self.design_path(name).relative_to(self.root)
+                    problems.append(f"{path} says `%% flow: {named}` but the file is for the flow `{name}`. Keep the flow "
+                                    f"name equal to the file name (to rename a flow, rename the file and the line together).")
         folder = self.root / self.config["designs"]
         for feature in sorted(folder.rglob("*.feature")) if folder.exists() else []:
             try:
@@ -2250,7 +2255,8 @@ What the user said they want: {words}
 Your job in this conversation:
 - Keep the design artifact current as you and the user agree on things: {flows}. Update it whenever a decision is
   made, so the user sees the design take shape on their canvas. Small, frequent edits beat one big one at the end.
-- Format: first line `%% flow: <name>`; then `flowchart LR`; steps are boxes `id[Label]`, decisions `id{{Label?}}`,
+- Format: first line `%% flow: <name>`, where <name> is the design file's own name (design/<name>.mmd; don't rename
+  a flow inside its file); then `flowchart LR`; steps are boxes `id[Label]`, decisions `id{{Label?}}`,
   arrows `a --> b` or `a -->|yes| b`; ids are lower_snake_case and stable. Behavior rules are lines
   `%% rule <step_id>: <a verifiable fact about inputs and outputs>` (or `%% rule: ...` for the whole flow).
   What a step may change: `%% writes <step_id>: <paths>`; effects: `%% does <step_id>: network, files, ...`;
