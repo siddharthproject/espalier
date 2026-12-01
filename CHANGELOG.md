@@ -6,6 +6,10 @@ comes from where there is one.
 ## 2026-12-01 · Design and build with your agent, held to the design
 
 ### Added
+- **Steps with code show as built, even with no saved version or compile.** A step counts as built when a function in the code
+  carries its marker; before, only steps in a saved version did, so a project with code looked like a fresh draft. There is
+  also a **Compile** button beside Build and Save version: it runs the compiler on the code now and turns boxes green or red,
+  without the agent and without saving.
 - **Box positions are saved in a hidden file.** Where you drag a box (studio-only information) is kept in
   `.espalier/studio.json`: hidden, gitignored, never part of a version and never in your Mermaid. It now travels with the
   project folder instead of living in one browser.

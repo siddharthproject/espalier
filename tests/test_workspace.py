@@ -321,3 +321,10 @@ def test_box_positions_are_studio_only_and_never_committed(project: Project):
     assert project.snapshot()["studio"]["layout"]["orders"]["save"] == [12.5, -3.0]
     assert not any(f.startswith(".espalier") for f in project._changed_files())  # hidden state, not part of a version
     assert "studio" not in (project.design_path("orders").read_text())
+
+
+def test_a_step_with_code_is_marked_even_without_a_saved_version_or_compile(project: Project):
+    _design_orders(project)
+    _write_code(project)
+    entry = project._design_entry("orders", None)
+    assert all(s["has_code"] for s in entry["steps"]) and entry["built"] is False

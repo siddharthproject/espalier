@@ -640,8 +640,8 @@ function stateOf(d, id, v){
     if(v==="verified") return warns ? "warn" : "ok";
     if(v==="no_rule" || v==="unchecked") return "warn";
   }
-  const built = d.built_text ? stepsOfText(d.built_text).some(x=>x.id===id) : false;
-  return built ? "built" : "draft";
+  const s = d.steps.find(x=>x.id===id);  // built = some function in the code carries this step's marker
+  return (s ? s.has_code : (d.built_text ? stepsOfText(d.built_text).some(x=>x.id===id) : false)) ? "built" : "draft";
 }
 // the road a design travels: Draft → Built → Compiled → Saved, with how many steps are at each stage right now
 function stageStrip(d){
@@ -1226,6 +1226,7 @@ function renderSimpleBar(){
     <select id="dcmode" title="When the agent can't build something as designed: ask you first, or accept its design change automatically" style="max-width:150px">${[["ask","Ask before design changes"],["auto","Auto-accept design changes"]].map(([k,l])=>`<option value="${k}" ${((S.design_changes||{}).mode||"ask")===k?"selected":""}>${l}</option>`).join("")}</select>
     <span class="st" title="${esc(st.title || st.text)}">${esc(st.text)}</span>
     <button class="primary" id="simplego" ${st.off?"disabled":""}>${esc(st.btn)}</button>
+    <button id="simplecompile" ${(d.steps.some(x=>x.has_code) && !["running","compiling","checking","waiting_for_agent"].includes(S.build.status)) ? "" : "disabled"} title="Run the compiler on the code now: it turns the boxes green or red. Separate from building and from saving.">Compile</button>
     <button id="simplesave" ${(d.check?.passed && S.unsaved && !["running","compiling","checking","waiting_for_agent"].includes(S.build.status)) ? "" : "disabled"} title="Record the design and code as they are now, so you can come back to it. Separate from compiling.">Save version</button>`;
   el.querySelectorAll("[data-art]").forEach(b=>b.onclick=()=>{ simpleArt = b.dataset.art; store.set("simpleArt", simpleArt); renderSimpleBar(); renderSimpleDesign(true); });
   el.querySelectorAll("[data-v]").forEach(b=>b.onclick=()=>{ simpleView = b.dataset.v; store.set("simpleView", simpleView); renderSimpleBar(); renderSimpleDesign(true); });
@@ -1233,6 +1234,7 @@ function renderSimpleBar(){
   $("dcmode").onchange = e=>act(()=>api("/api/design-changes", {mode:e.target.value}), e.target.value==="auto" ? "Design changes during a build are accepted automatically" : "The agent will ask before changing the design during a build");
   if($("simpleedit")) $("simpleedit").onclick = ()=>{ simpleEdit = !simpleEdit; if(simpleEdit) simpleView = "draft"; renderSimpleBar(); renderSimpleDesign(true); };
   $("simplego").onclick = ()=>{ if(st.act==="build") simpleBuild(); };
+  $("simplecompile").onclick = ()=>act(async ()=>{ for(const f of S.flows.filter(x=>!x.layer)) await api(`/api/flow/${encodeURIComponent(f.name)}/check`); }, "Compiled");
   $("simplesave").onclick = ()=>openApprove();
 }
 function simpleSource(d, view){

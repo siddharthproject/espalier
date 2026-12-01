@@ -1945,10 +1945,22 @@ class Project:
         except (DesignError, WorkspaceError):
             return default
 
-    def _design_entry(self, name: str, check: dict[str, Any] | None) -> dict[str, Any]:
+    def code_markers(self) -> set[str]:
+        """Every step id some function in the code is marked with (@node("flow.step")): which steps have code."""
+        from espalier.checks import _annotations_in
+        code = self.root / self.config["code"]
+        found: set[str] = set()
+        for path in (sorted(code.rglob("*.py")) if code.is_dir() else []):
+            if any(part.startswith(".") or part in {"__pycache__", "node_modules"} for part in path.parts):
+                continue
+            found.update(node_id for node_id, _ in _annotations_in(path))
+        return found
+
+    def _design_entry(self, name: str, check: dict[str, Any] | None, markers: set[str] | None = None) -> dict[str, Any]:
         """What the studio shows for one design: a flow, or the inner layer of a box."""
         try:
             draft = self.draft(name)
+            markers = self.code_markers() if markers is None else markers
             return {
                 "name": name, "file": str(self.design_path(name).relative_to(self.root)), "layer": draft.is_layer,
                 "box": self._box_label(name) if draft.is_layer else None,
@@ -1957,6 +1969,7 @@ class Project:
                 "changes": self.changes(name), "diagram": self.diff_diagram(name),
                 "steps": [
                     {"id": n, "label": draft.labels[n], "rules": draft.rules_for(draft.qualify(n)),
+                     "has_code": draft.qualify(n) in markers,
                      "next": sorted(b for a, b in draft.edges if a == n), "prev": sorted(a for a, b in draft.edges if b == n),
                      "nondeterministic": n in draft.directive_list("nondeterministic"),
                      "decision": draft.shapes.get(n) == "{", "origin": draft.step_origin(n),
