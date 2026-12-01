@@ -31,7 +31,8 @@ body.simple .app{grid-template-rows:44px minmax(0,1fr)} body.simple .work{grid-t
 body.simple .editrow{grid-template-columns:minmax(0,1fr)} body.simple .center{grid-template-rows:minmax(0,1fr) minmax(220px,42vh)}
 body.simple.noproject .center{grid-template-rows:minmax(0,1fr) 0}
 .simplebar{display:none;flex:1;align-items:center;gap:10px;min-width:0;margin-left:8px} body.simple:not(.noproject) .simplebar{display:flex}
-.simplebar .st{color:var(--muted);font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:1}
+.simplebar .st{color:var(--muted);font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:1 1 0}
+.simplebar>*{flex-shrink:0} .simplebar>.st{flex-shrink:1} .simplebar{overflow:hidden}
 .vsw{display:inline-flex;border:1px solid var(--line);border-radius:7px;overflow:hidden} .vsw button{border:0;border-radius:0;padding:4px 11px;font-size:12.5px;background:transparent}
 .vsw button.on{background:var(--sel);font-weight:600} .vsw button:disabled{opacity:.4}
 body.simple #content{overflow:auto} body.simple #content .canvas{height:auto;min-height:150px;overflow:visible}
@@ -1035,15 +1036,15 @@ function simpleState(){
   if(["running","compiling","checking"].includes(b)) return {text:"Building…", btn:"Building…", off:true};
   if(b==="waiting_for_agent") return {text:"The agent is building", btn:"Building…", off:true};
   if(b==="ready") return {text:"Compiles ✓ ready to save", btn:"Save version", act:"save"};
-  if(!d.built) return {text:`Draft: ${d.steps.length} steps, not built yet`, btn:"Build", act:"build"};
+  if(!d.built) return {text:`New: ${d.steps.length} steps, not built yet`, btn: n ? `Build ${n} change${n>1?"s":""}` : "Build", act:"build"};
   if(n) return {text:`${n} change${n>1?"s":""} since v${last?.number ?? "?"}`, btn:`Build ${n} change${n>1?"s":""}`, act:"build"};
   return {text:`Built v${last?.number ?? "?"}${compiled?" · compiles ✓":" · not compiled yet"}`, btn:"Built", off:true};
 }
 function renderSimpleBar(){
   const d = flowD(), el = $("simplebar"); if(!d){ el.innerHTML = ""; return; }
-  const st = simpleState(), view = d.built ? simpleView : "draft", last = S.versions && S.versions[0];
+  const st = simpleState(), view = (d.built || simpleView!=="built") ? simpleView : "changes", last = S.versions && S.versions[0];
   el.innerHTML = `<span class="vsw" title="What to show: the changes since the last build, the draft as it will be built, or the built design">${[["changes","Changes"],["draft","Draft"],["built",`Built${last?" v"+last.number:""}`]].map(([k,l])=>
-      `<button data-v="${k}" class="${view===k?"on":""}" ${(k!=="draft"&&!d.built)?"disabled":""}>${l}</button>`).join("")}</span>
+      `<button data-v="${k}" class="${view===k?"on":""}" ${(k==="built"&&!d.built)?"disabled":""}>${l}</button>`).join("")}</span>
     <span class="st" title="${esc(st.title || st.text)}">${esc(st.text)}</span>
     <button class="primary" id="simplego" ${st.off?"disabled":""}>${esc(st.btn)}</button>`;
   el.querySelectorAll("[data-v]").forEach(b=>b.onclick=()=>{ simpleView = b.dataset.v; store.set("simpleView", simpleView); renderSimpleBar(); renderSimpleDesign(true); });
@@ -1054,6 +1055,9 @@ function simpleSource(d, view){
   try{
     if(view==="built"){ const dd = {...d, text:d.built_text||"", steps: stepsOfText(d.built_text)}; lens = {check:true, origin:false, draft:false}; src = designSource(dd); }
     else if(view==="draft"){ lens = {check:false, origin:false, draft:false}; src = designSource(d); }
+    else if(!d.built){  // never built: everything is new, so everything is added
+      const ids = d.steps.map(x=>x.id); const dd = {...d, built:true, diagram: d.text.split("\n").filter(l=>!l.trim().startsWith("%%")).join("\n") + `\n    class ${ids.join(",")} added`};
+      lens = {check:false, origin:false, draft:true}; src = designSource(dd); }
     else { lens = {check:false, origin:false, draft:true}; src = designSource(d); }
   } finally { lens = saved; }
   return src;
@@ -1081,8 +1085,8 @@ function renderSimpleDesign(force){
     content.innerHTML = `<div class="emptyd"><div id="existingcode"></div><h2>Nothing designed yet</h2>
       <div class="muted" style="line-height:1.55">Start talking to ${esc(agentName())} below: what you want to build, what to look into first. As you agree on things it writes them here, and you can edit them too.</div></div>`;
     offerExistingCode(content.querySelector("#existingcode")); return; }
-  const view = d.built ? simpleView : "draft", seq = ++simpleSeq;
-  const title = {changes:`Draft compared with the built design`, draft:`The draft: what the next build will make`, built:`The built design: what the code was generated from`}[view];
+  const view = (d.built || simpleView!=="built") ? simpleView : "changes", seq = ++simpleSeq;
+  const title = {changes: d.built ? `Draft compared with the built design` : `Nothing has been built from this design yet: all of it is new`, draft:`The draft: what the next build will make`, built:`The built design: what the code was generated from`}[view];
   content.innerHTML = `<div class="simpletitle">${esc(title)}</div><div class="canvas" id="canvas"></div>${view==="changes"?`<div class="chg" id="chg"></div>`:""}`;
   if(view==="changes"){ const chg = content.querySelector("#chg"); const items = d.changes || [];
     chg.innerHTML = items.length ? items.map(c=>{ const k = /^(add|new)/i.test(c) ? "a" : /^(remove|delete)/i.test(c) ? "r" : "c";

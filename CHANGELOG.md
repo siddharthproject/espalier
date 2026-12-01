@@ -46,6 +46,9 @@ comes from where there is one.
   and anywhere outside the project are off limits. While building, the design is frozen.
 
 ### Fixed
+- A design that was never built (a new flow, or one renamed) lost the Changes view and its "Build N changes" count,
+  because there was no built version to compare with. It now shows everything as new (green) and keeps the count.
+- The Build button was pushed off the edge of narrow windows by the status text; the text now shrinks instead.
 - Build now stops on undecided questions in the design with a dialog on the screen: answer each in your own words, pick
   an option, or let the agent decide, then build. Before, it showed a one-line message and the screen had no place to
   answer them.
