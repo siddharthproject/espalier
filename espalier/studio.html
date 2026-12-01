@@ -850,7 +850,7 @@ function welcomeHtml(inProject){
   const where = p => { const parts = p.replace(S.home||"\u0000","~").split("/"); parts.pop(); return parts.join("/"); };
   return `<div class="welcome"><div class="wl-head"><div class="wl-logo">🌿</div><div><h1>Espalier</h1>
       <div style="font-size:17px;margin:2px 0 4px">Say what it should do. Build it. Compile, and know it behaves.</div>
-      <div class="muted">Every project here has a design and behavior: the steps it takes, the rules each step keeps, and examples of how it must act. Code is written against them, and the design and behavior compiler verifies the code compiles against them, with the same verdict every time.</div></div></div>
+      <div class="muted">Every project here has a design and behavior: the steps it takes, the rules each step keeps, and examples of how it must act. Code is written against them, and the design and behavior compiler verifies the code compiles against them. The verdict is deterministic: no model gives an opinion, and the same code gives the same verdict every time.</div></div></div>
     <h3>Start here</h3>
     <div class="doors">
       <div class="door" tabindex="0" data-w="new"><span class="i">✏️</span><b>New project</b><span class="small">Design it with your agent: research and talk it through, and the design (flows and scenarios) takes shape as you agree. Then build.</span></div>

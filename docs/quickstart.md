@@ -2,7 +2,7 @@
 
 Espalier lets you program one level up from code. You write the **design and behavior** (flows, rules and examples),
 a coding agent writes the code, and the **design and behavior compiler** takes those artifacts as the source and gives a
-deterministic verdict on whether the code compiles against them. The same code and artifacts always give the same answer.
+verdict on whether the code compiles against them. The verdict is deterministic: no model is involved in reaching it, and the same code and artifacts always give the same answer, so it isn't another LLM giving an opinion on LLM code.
 
 ## 1. Open the studio
 

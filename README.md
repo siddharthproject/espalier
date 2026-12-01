@@ -11,9 +11,28 @@ sure the code, whoever or whatever wrote it, compiles against them.
 1. **Design and behavior.** Describe what the program does as flows of steps and the rules each step must keep, plus
    examples of how it should behave. That is the source of your program. Any step can have a design of its own, a layer down.
 2. **Code.** A coding agent such as Claude Code or Codex writes the code, or you do. The design and behavior are what it has to meet.
-3. **Compile.** The compiler runs the code against your design and behavior and gives a **deterministic verdict**: the same
-   code and artifacts always give the same answer. If the code doesn't do what you designed, it doesn't compile. What
-   compiles can be saved as a version you can roll back to.
+3. **Compile.** The compiler runs the code against your design and behavior and gives a **deterministic verdict**.
+   If the code doesn't do what you designed, it doesn't compile. What compiles can be saved as a version you can roll back to.
+
+## Deterministic, not another LLM judging LLM code
+
+Most tools that "verify" AI-written code ask another model for an opinion. An opinion can change between runs, so it
+can't be trusted the way a compiler is. Espalier's verdict is not an opinion. **The same code and the same design and
+behavior give the same verdict, byte for byte, every time, and no model is involved in reaching it.**
+
+To make that true, the compiler changes how code is run and recorded, not just how it is read:
+
+- **The run is recorded, not guessed.** Your code runs on fixed, seeded inputs, and every step's inputs, outputs and
+  the state it touched are captured as evidence.
+- **The recording is sealed.** Runs are isolated from the clock, the network and other outside influences that make
+  results drift, so the evidence doesn't depend on when or where you ran it.
+- **It is replayed to prove it.** The compiler runs everything a second time in a fresh process and fails if the two
+  runs disagree.
+- **Rules are exact.** A rule is something the compiler can evaluate and show evidence for on every step, never a
+  model's judgement. A rule that could never fail is flagged, so a passing verdict means something.
+- **The receipt is reproducible.** Same inputs, identical receipt, so a verdict can be compared, cached and trusted.
+
+An AI agent can write the code and even help write the design. It never gets a vote on the verdict.
 
 ```bash
 esp studio            # open the studio: design, build with your agent, compile
