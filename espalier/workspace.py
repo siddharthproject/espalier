@@ -19,6 +19,7 @@ commit) only when every flow passes. Rollback reverts the code and design to a v
 """
 from __future__ import annotations
 
+import ast
 import json
 import os
 import re
@@ -349,7 +350,13 @@ class Project:
         written: list[str] = []
         rules_file = self.root / self.config["rules"]
         existing = rules_file.read_text() if rules_file.exists() else "from espalier import NOT_APPLICABLE, rule\n"
-        have = {(m.group(1), " ".join(m.group(2).lower().split())) for m in re.finditer(r"""@rule\(\s*["']([^"']+)["']\s*,\s*["'](.+?)["']\s*\)""", existing)}
+        have = set()
+        lit = r"""("(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*')"""  # a Python string literal, escapes included
+        for m in re.finditer(rf"@rule\(\s*{lit}\s*,\s*{lit}\s*\)", existing):
+            try:
+                have.add((ast.literal_eval(m.group(1)), " ".join(ast.literal_eval(m.group(2)).lower().split())))
+            except (ValueError, SyntaxError):
+                continue
         stubs = []
         for flow in self.designs():
             design = self.draft(flow)
@@ -361,7 +368,7 @@ class Project:
                     continue
                 name = slug(f"{r.step or flow}_{r.text}")[:60]
                 stubs.append(
-                    f'\n\n@rule("{node_id}", "{r.text}")\ndef {name}(ctx):\n'
+                    f'\n\n@rule({json.dumps(node_id)}, {json.dumps(r.text)})\ndef {name}(ctx):\n'
                     f"    # Write this from the rule's text, not from the code. ctx.inputs / ctx.output / ctx.failed /\n"
                     f"    # ctx.root / ctx.world. Return None if it holds, NOT_APPLICABLE if this run isn't a case\n"
                     f"    # the rule is about, or a counterexample in plain words.\n"
@@ -377,8 +384,52 @@ class Project:
             entries = ", ".join(self.flows())
             harness.write_text(_HARNESS_STUB.format(flows=entries))
             written.append(f"harness skeleton: {self.config['harness']}")
+        written += self._step_stubs()
         written += self._code_stubs()
         return written
+
+    def _step_stubs(self) -> list[str]:
+        """A starter checks/steps.py: one failing stub for each Given/When/Then line in the scenarios that no
+        built-in phrase or existing definition covers, so nobody has to learn the step API from another project."""
+        from espalier.scenarios import StepDef, _builtin_steps, parse_feature
+        folder = self.root / self.config["designs"]
+        features = sorted(folder.rglob("*.feature")) if folder.exists() else []
+        steps_file = self.root / self.config["steps"]
+        existing = steps_file.read_text() if steps_file.exists() else ""
+        lit = r"""("(?:[^"\\\n]|\\.)*"|'(?:[^'\\\n]|\\.)*')"""
+        defined = []
+        for m in re.finditer(rf"@(given|when|then)\(\s*{lit}\s*\)", existing):
+            try:
+                defined.append(StepDef(m.group(1).capitalize(), ast.literal_eval(m.group(2)), lambda *a, **k: None))
+            except (ValueError, SyntaxError):
+                continue
+        builtin = _builtin_steps()
+        wanted: dict[tuple[str, str], None] = {}
+        for feature in features:
+            try:
+                scenarios = parse_feature(feature.read_text(), str(feature))
+            except ValueError:
+                continue
+            for sc in scenarios:
+                for st in sc.steps:
+                    if any(d.keyword == st.keyword and d.match(st.text) is not None for d in defined + builtin):
+                        continue
+                    wanted[(st.keyword, st.text)] = None
+        if not wanted:
+            return []
+        header = ("from espalier.scenarios import given, when, then\n\n"
+                  "# One function per Given / When / Then line in the scenarios. The pattern is the line's words; {name} in a\n"
+                  "# pattern takes one word or a quoted value and passes it in. Set up on ctx in a Given, call the code in a\n"
+                  "# When (what it returns becomes ctx.result; if it raises, the error is in ctx.error), and assert in a Then.\n"
+                  "# To expect a failure, use a Then line such as \"it fails\", \"it is rejected\" or \"it raises ValueError\".\n")
+        blocks, out = [], []
+        for n, ((kw, text), _) in enumerate(wanted.items(), 1):
+            name = slug(f"{kw}_{text}")[:50] or f"step_{n}"
+            blocks.append(f"\n\n@{kw.lower()}({json.dumps(text)})\ndef {name}(ctx):\n    raise NotImplementedError({json.dumps('write this step')})\n")
+            out.append(f"step definition stub: {kw} {text}")
+        steps_file.parent.mkdir(parents=True, exist_ok=True)
+        steps_file.write_text((existing.rstrip("\n") + "\n" if existing else header) + "".join(blocks))
+        return out
 
     def _code_stubs(self) -> list[str]:
         """Write the @node skeleton for every box that has no code yet: the marker, a function, its rules and
@@ -420,9 +471,9 @@ class Project:
                     if decision:
                         doc.append("A decision: call choose(...) with the arrow it takes: "
                                    + ", ".join(f'"{lbl}" -> {d.labels[b]}' for b, lbl in outs if lbl))
-                    body = "\n    ".join(doc)
+                    body = "\n    ".join(doc).replace("\\", "\\\\").replace('"""', '\\"\\"\\"')  # safe inside a docstring
                     blocks.append(f'@node("{node_id}")\ndef {prefix}{n}(*args, **kwargs):\n    """{body}\n    """\n'
-                                  f'    raise NotImplementedError("{label}")\n')
+                                  f'    raise NotImplementedError({json.dumps(label)})\n')
                     written.append(f"code stub: {node_id}")
             if not blocks:
                 continue
@@ -1273,7 +1324,7 @@ class Project:
             )
         path.write_text(_BRIEF.format(
             code=self.config["code"], rules=self.config["rules"], harness=self.config["harness"],
-            designs=self.config["designs"], flows="\n\n".join(sections),
+            designs=self.config["designs"], flows="\n\n".join(sections), steps=self.config["steps"],
             problems=f"\n## Problems from the last compile: fix these first\n\n{problems}\n" if problems else "",
         ))
         return path
@@ -2719,6 +2770,12 @@ message instead.
   seeded randomness), call each flow's entry point `cases` times with varied generated inputs
   that reach every arrow and every rule's case (including failures, limits and edge cases),
   and return the world. Same seed, same runs. An arrow or step no case reaches doesn't compile.
+- **Scenarios.** Each `{designs}/<flow>.feature` holds Given/When/Then examples the compiler runs. Their Given and
+  When lines (and any Then line the compiler doesn't know) need definitions in `{steps}`; `esp scaffold` writes
+  a starter file with one stub per line. A pattern like `a bill of {{amount}}` matches one word or a quoted string
+  and passes it in; a When step's return value becomes `ctx.result`, and a When that raises puts the error in
+  `ctx.error`. To expect a failure, use a Then line that starts "it fails", "it is rejected", "it raises <Error>"
+  or "it is reported as …". Don't edit the `.feature` files: they are the user's words.
 
 ## The design
 

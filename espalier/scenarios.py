@@ -122,7 +122,8 @@ class StepDef:
     def __post_init__(self) -> None:
         parts = re.split(r"(\{\w+\})", self.pattern)
         def hole(p: str) -> str:  # a placeholder is one word or a quoted string; {rest} takes everything that is left
-            return "(?P<rest>.+)" if p == "{rest}" else f'(?P<{p[1:-1]}>"[^"]*"|\'[^\']*\'|\\S+)'
+            return "(?P<rest>.+)" if p == "{rest}" else (
+                f'(?P<{p[1:-1]}>"(?:[^"\\\\]|\\\\.)*"|\'(?:[^\'\\\\]|\\\\.)*\'|\\S+)')  # quoted values may hold \\" or \\n
         expr = "".join(hole(p) if re.fullmatch(r"\{\w+\}", p) else re.escape(p) for p in parts)
         self.regex = re.compile(f"^{expr}$", re.I)
 
@@ -162,7 +163,7 @@ def take_steps() -> list[StepDef]:
 
 def _value(raw: str) -> Any:
     if len(raw) >= 2 and raw[0] == raw[-1] and raw[0] in "\"'":
-        return raw[1:-1]
+        return re.sub(r"\\(.)", lambda m: {"n": "\n", "t": "\t", "r": "\r"}.get(m.group(1), m.group(1)), raw[1:-1])
     for kind in (int, float):
         try:
             return kind(raw)

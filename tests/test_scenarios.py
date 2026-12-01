@@ -225,3 +225,26 @@ def test_a_scenario_can_say_a_failure_is_expected_in_plain_words(tmp_path):
     for sc in parse_feature(text):
         result = run_scenario(sc, steps, {})
         assert result["status"] == "passed", (sc.name, result)
+
+
+def test_quoted_step_values_may_hold_escaped_quotes_and_newlines():
+    from espalier.scenarios import StepDef
+    step = StepDef("Given", "the text {t}", lambda ctx, t: None)
+    assert step.match('the text "say \\"hi\\"\\nnow"') == {"t": 'say "hi"\nnow'}
+    assert step.match('the text plain') == {"t": "plain"}
+
+
+def test_scaffold_writes_a_starter_steps_file_and_quote_safe_rules(tmp_path):
+    root = tmp_path / "p"
+    p = Project.init(root, flow="ask")
+    (root / "design" / "ask.mmd").write_text('%% flow: ask\n%% rule a: Say "hello" with a \\ in it.\nflowchart LR\n    a[Say hello] --> b[Done]\n')
+    (root / "design" / "ask.feature").write_text(
+        'Feature: ask\n\n  Scenario: x\n    Given a bill of 20\n    When it is processed\n    Then "Done" ran\n    And the total is 23\n')
+    written = Project(root).scaffold()
+    assert any(w.startswith("step definition stub: Given a bill of 20") for w in written)
+    assert not any("Done" in w and w.startswith("step definition stub") for w in written)  # built-in phrase
+    import ast
+    ast.parse((root / "checks" / "rules.py").read_text())   # quotes and backslashes in rule text don't break the file
+    ast.parse((root / "checks" / "steps.py").read_text())
+    again = Project(root).scaffold()
+    assert not any(w.startswith("step definition stub") for w in again)  # idempotent

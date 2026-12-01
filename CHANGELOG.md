@@ -6,6 +6,10 @@ comes from where there is one.
 ## 2026-12-01 · Design and build with your agent, held to the design
 
 ### Fixed
+- **Builders no longer have to learn the scenario API from another project.** The build brief now explains scenarios and the step definitions
+  file; `esp scaffold` writes a starter `checks/steps.py` with one stub per Given/When/Then line nothing covers (it won't touch lines already
+  defined); quoted step values may hold escaped quotes and `\n`; and scaffold no longer writes a broken rules file when a rule's text contains
+  double quotes or backslashes.
 - **A scenario can say a failure is expected in plain words.** Besides "it fails", a Then line can be "it is rejected", "it is rejected with …",
   "it raises ValueError" or "it is reported as <anything>". Before, only a line starting "it fails" counted, so a design that said "it is reported
   as an invalid version" could not be built as written. A step placeholder named `{rest}` takes everything left on the line.
