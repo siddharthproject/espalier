@@ -971,7 +971,9 @@ class Project:
         designs = self.config["designs"].rstrip("/") + "/"
         checks = [self.config["rules"], self.config["harness"], self.config["steps"]]
         scenarios = self.config["scenarios"].rstrip("/") + "/"
-        known = lambda f: (f.startswith((code, designs, scenarios)) or f in checks or f in (CONFIG_FILE, ".gitignore", *AGENT_FILES))  # noqa: E731
+        helpers = tuple(sorted({Path(c).parent.as_posix() + "/" for c in checks if Path(c).parent.as_posix() not in (".", "")}))  # fakes and fixtures beside the checks
+        brief = self.brief_path().relative_to(self.root).as_posix()  # Espalier's own generated brief
+        known = lambda f: (f.startswith((code, designs, scenarios, *helpers)) or f in checks or f in (CONFIG_FILE, ".gitignore", brief, *AGENT_FILES))  # noqa: E731
         diffs = {f: self._file_diff(f) for f in files if f in checks}
         return {
             "checks_diff": diffs,

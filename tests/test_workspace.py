@@ -302,3 +302,13 @@ def test_ambiguous_after_asks_and_branch_or_before_resolve_it(project: Project):
     assert {("start", "c"), ("c", "a"), ("start", "b")} <= edges and ("start", "a") not in edges
     project.edit("orders", "add_step", label="D", after="a")
     assert "inserted" not in project.last_edit_note  # A had no successor: just appended
+
+
+def test_check_helpers_and_the_generated_brief_are_not_flagged_as_other_files(project: Project):
+    _design_orders(project)
+    _write_code(project)
+    (project.root / "checks" / "fakes.py").write_text("FAKE = 1\n")
+    brief = project.brief_path(); brief.parent.mkdir(parents=True, exist_ok=True); brief.write_text("# brief\n")
+    (project.root / "notes" / "ideas.md").write_text("mine\n")
+    review = project._review(project._changed_files(), [])
+    assert review["other_files"] == ["notes/ideas.md"]

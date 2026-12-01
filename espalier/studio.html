@@ -970,8 +970,12 @@ function openApprove(){
   $("dlgfoot").innerHTML = `<span class="grow"></span><button id="dlgcancel">Cancel</button><button class="primary" id="dlgok">Record version</button>`;
   $("dlg").classList.add("on");
   $("dlgcancel").onclick = closeDialog;
-  $("dlgok").onclick = async ()=>{ try{ const r = await api("/api/approve", {note:$("apnote").value}); closeDialog(); lastState=""; await load(true); toast(`Recorded version ${r.version}`); }
-    catch(e){ $("apmsg").innerHTML = `<div class="dlgmsg bad">${esc(e.message)}</div>`; } };
+  let other = false;
+  const go = async ()=>{ try{ const r = await api("/api/approve", {note:$("apnote").value, include_other: other}); closeDialog(); lastState=""; await load(true); toast(`Recorded version ${r.version}`); }
+    catch(e){ $("apmsg").innerHTML = `<div class="dlgmsg bad">${esc(e.message)}</div>`;
+      if(/commit them on purpose/.test(e.message)){ $("dlgfoot").innerHTML = `<span class="grow"></span><button id="dlgcancel">Cancel</button><button id="dlgother">Commit those files too</button>`; $("dlgcancel").onclick = closeDialog;
+        $("dlgother").onclick = ()=>{ other = true; $("dlgfoot").innerHTML = `<span class="grow"></span><button id="dlgcancel">Cancel</button><button class="primary" id="dlgok">Record version</button>`; $("dlgcancel").onclick = closeDialog; $("dlgok").onclick = go; go(); }; } } };
+  $("dlgok").onclick = go;
 }
 // ---- connect an agent: Claude Code, Codex, or an API key ------------------------------------
 async function openConnect(note){

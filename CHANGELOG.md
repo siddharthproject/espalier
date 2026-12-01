@@ -6,6 +6,9 @@ comes from where there is one.
 ## 2026-12-01 · Design and build with your agent, held to the design
 
 ### Added
+- **Saving a version is no longer blocked by Espalier's own files.** Helpers beside your checks (e.g. `checks/fakes.py`) and
+  the generated `notes/brief.md` are no longer flagged as "other files". If there are really other files (your own notes),
+  the dialog now has a **Commit those files too** button, instead of pointing at a tick box that wasn't there.
 - **Draft → Built → Compiled → Saved, shown.** Above the diagram a strip counts the steps at each stage (Draft 3 → Built 2 →
   Compiled 6 · Not saved), and every box is coloured by its own stage (blue draft, violet built, teal compiled). The diff
   keeps its own colours (added / changed / removed) in the Changes view.
