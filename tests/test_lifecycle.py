@@ -2,7 +2,15 @@
 import json
 import subprocess
 
+import pytest
+
 from espalier.workspace import Project
+
+
+@pytest.fixture(autouse=True)
+def _agent_unknown(monkeypatch):
+    """These tests are about the project, not about whether Claude Code is signed in on this machine."""
+    monkeypatch.setattr(Project, "agent_status", lambda self: {"ok": None})
 
 
 def _new(tmp_path):
@@ -46,3 +54,25 @@ def test_steps_can_be_named_by_their_label(tmp_path):
     p.save_draft("bill", "%% flow: bill\nflowchart LR\n    add_tip[Add tip]\n")
     p.edit("bill", "add_rule", step="Add tip", text="never negative")
     assert "%% rule add_tip: never negative" in p.draft_text("bill")
+
+
+def test_an_agent_that_isnt_connected_is_the_first_step(tmp_path, monkeypatch):
+    p = _new(tmp_path)
+    monkeypatch.setattr(Project, "agent_status", lambda self: {"ok": False, "why": "Claude Code isn't signed in",
+                                                                "login": "claude auth login"})
+    step = p.lifecycle()["next"]
+    assert step["action"] == "connect" and step["cli"] == "claude auth login"
+
+
+def test_an_api_key_is_kept_outside_the_project_and_private(tmp_path, monkeypatch):
+    import os
+    import stat
+    from espalier import credentials
+    monkeypatch.setenv("XDG_CONFIG_HOME", str(tmp_path / "cfg"))
+    monkeypatch.delenv("ANTHROPIC_API_KEY", raising=False)
+    credentials.save("anthropic", "sk-ant-" + "x" * 40)
+    assert stat.S_IMODE(os.stat(credentials.path()).st_mode) == 0o600
+    assert os.environ["ANTHROPIC_API_KEY"].startswith("sk-ant-")
+    assert credentials.connected()["anthropic"].endswith("xxxx") and "…" in credentials.connected()["anthropic"]
+    with pytest.raises(ValueError):
+        credentials.save("anthropic", "not a key")

@@ -37,6 +37,11 @@ a{color:var(--accent);cursor:pointer;text-decoration:none} a:hover{text-decorati
 .door:hover{border-color:var(--accent)} .door .i{font-size:22px} .door b{font-size:15px} .door .small{color:var(--muted)}
 .door:focus-visible{outline:2px solid var(--accent);outline-offset:2px}
 .life{display:grid;grid-template-columns:auto 1fr;gap:6px 12px;font-size:13px;align-items:baseline} .life b{white-space:nowrap}
+.agents{display:grid;gap:10px;margin-top:4px}
+.agentcard{border:1px solid var(--line);border-radius:8px;padding:12px;display:grid;gap:6px;background:var(--side)}
+.agentcard.ok{border-color:var(--add)} .agentcard .st{font-size:12px} .agentcard .st.ok{color:var(--add)} .agentcard .st.bad{color:var(--chg)}
+.agentcard .row{display:flex;gap:8px;align-items:center;flex-wrap:wrap} .agentcard input{flex:1;min-width:160px}
+#termhost{height:100%;padding:4px 8px;box-sizing:border-box} #termhost .xterm{height:100%}
 .dlgmsg{margin-top:8px;padding:8px 10px;border-radius:6px;background:var(--soft);font-size:12.5px}
 .dlgmsg.bad{background:rgba(192,57,43,.12);color:var(--rem)}
 .dlgfield{display:grid;gap:4px;margin-top:10px} .dlgfield textarea{width:100%;min-height:84px;resize:vertical;font:inherit;padding:8px;border:1px solid var(--line);border-radius:6px;background:var(--bg);color:var(--fg)}
@@ -224,6 +229,9 @@ body.noproject .work{grid-template-columns:minmax(0,1fr)} body.noproject .center
 <div class="projmenu" id="projmenu"></div>
 <div class="dlg" id="dlg"><div class="dlgbox"><h2 id="dlgtitle"></h2><div class="dlgbody" id="dlgbody"></div><div class="dlgfoot" id="dlgfoot"></div></div></div>
 <script src="https://cdn.jsdelivr.net/npm/mermaid@10.9.1/dist/mermaid.min.js"></script>
+<link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/xterm@5.3.0/css/xterm.css">
+<script src="https://cdn.jsdelivr.net/npm/xterm@5.3.0/lib/xterm.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/xterm-addon-fit@0.8.0/lib/xterm-addon-fit.js"></script>
 <script>
 const TOKEN = "__TOKEN__";
 const $ = id => document.getElementById(id);
@@ -338,13 +346,13 @@ function renderStatus(){
     <span data-go="session">${esc(buildText)}</span>
     <span data-go="problems">✗ ${errs} ⚠ ${warns}</span>
     <span class="grow"></span>
-    <span data-go="agent">agent: ${esc({claude:"Claude Code",codex:"Codex",handoff:"hand-off"}[$("agent").value]||$("agent").value)}</span>
+    <span data-go="agent" title="Connect or change the agent">${S.agent_status?.ok===false ? "⚠ " + esc(S.agent_status.why || "agent not connected") + " · connect" : "agent: " + esc({claude:"Claude Code",codex:"Codex",handoff:"hand-off"}[$("agent").value]||$("agent").value) + (S.agent_status?.ok ? " ✓" : "")}</span>
     <span data-go="checks">${checked.length?`compiler: ${checked.filter(c=>c.passed).length}/${S.flows.length} flows compile`:"not compiled"}</span>
     <span data-go="theme" title="Light / dark">◐</span><span data-go="pal">⌘K</span>`;
   st.querySelectorAll("span[data-go]").forEach(s=>s.onclick=()=>{ const g=s.dataset.go;
     if(g==="versions"||g==="changes"){ side=g; store.set("side",side); render(); }
     else if(["session","problems","checks"].includes(g)){ showPanel(g==="checks"?"problems":g); }
-    else if(g==="theme") toggleTheme(); else if(g==="pal") openPalette(); else if(g==="agent") $("agent").focus(); });
+    else if(g==="theme") toggleTheme(); else if(g==="pal") openPalette(); else if(g==="agent") openConnect(); });
 }
 
 // ---- side bar ----------------------------------------------------------------------------
@@ -747,6 +755,7 @@ function renderJourney(){
 function journeyAction(n){
   const flow = S.flows[0]?.name;
   if(n.action==="describe") return openDescribe(flow);
+  if(n.action==="connect") return openConnect();
   if(n.action==="questions"){ side = "questions"; store.set("side", side); return render(); }
   if(n.action==="build") return startBuild();
   if(n.action==="compile") return compileAll();
@@ -774,7 +783,7 @@ function openDescribe(flow){
       closeDialog(); lastState = ""; await load(true); openDesign(flow);
       toast(r.new?.length ? `Drafted: ${r.new.slice(0,4).join("; ")}${r.new.length>4?"…":""}` : "The design didn't change.", 8000); }
     catch(e){ $("dlgok").disabled = false;
-      $("descmsg").innerHTML = `<div class="dlgmsg bad">Couldn't draft it: ${esc(e.message)}<br>You can add the steps yourself: click the design, then type a step's name under “Add a step” in the panel on the right.</div>`; } };
+      $("descmsg").innerHTML = `<div class="dlgmsg bad">Couldn't draft it: ${esc(e.message)} <a onclick="closeDialog();openConnect()">Connect an agent…</a><br>You can add the steps yourself: click the design, then type a step's name under “Add a step” in the panel on the right.</div>`; } };
 }
 function openApprove(){
   $("dlgtitle").textContent = "Record a version";
@@ -784,6 +793,84 @@ function openApprove(){
   $("dlgcancel").onclick = closeDialog;
   $("dlgok").onclick = async ()=>{ try{ const r = await api("/api/approve", {note:$("apnote").value}); closeDialog(); lastState=""; await load(true); toast(`Recorded version ${r.version}`); }
     catch(e){ $("apmsg").innerHTML = `<div class="dlgmsg bad">${esc(e.message)}</div>`; } };
+}
+// ---- connect an agent: Claude Code, Codex, or an API key ------------------------------------
+async function openConnect(note){
+  $("projmenu").classList.remove("on");
+  $("dlgtitle").textContent = "Connect an agent";
+  $("dlgbody").innerHTML = `<div class="small muted">Checking…</div>`; $("dlgfoot").innerHTML = ""; $("dlg").classList.add("on");
+  let st; try{ st = await api("/api/agent", {}); }catch(e){ $("dlgbody").innerHTML = `<div class="dlgmsg bad">${esc(e.message)}</div>`; return; }
+  const current = S?.config?.agent || "claude";
+  const badge = a => a.ok ? `<span class="st ok">✓ ready (${esc(a.how||"connected")})</span>` : a.ok===false ? `<span class="st bad">● ${esc(a.why)}</span>` : `<span class="st muted">${esc(a.how||"")}</span>`;
+  const card = (key, title, blurb, a, actions) => `<div class="agentcard ${a.ok?"ok":""}"><div class="row"><b>${title}</b>${badge(a)}<span class="grow"></span>${key===current?`<span class="tag">in use</span>`:`<button data-use="${key}">Use this</button>`}</div>
+      <div class="small muted">${blurb}</div>${actions||""}</div>`;
+  const c = st.claude, x = st.codex, keys = st.keys || {};
+  $("dlgbody").innerHTML = `${note?`<div class="dlgmsg">${esc(note)}</div>`:""}
+    <div class="small" style="margin:4px 0 2px">Espalier needs an AI agent to draft designs from your words and to write code. Pick one:</div>
+    <div class="agents">
+      ${card("claude", "Claude Code", "Anthropic's coding agent. Uses your Claude subscription once you sign in, or an Anthropic API key.", c,
+        c.ok ? "" : c.fix==="install" ? `<div class="small">Install it first: <a href="${esc(c.install)}" target="_blank">${esc(c.install)}</a>, then come back.</div>`
+          : `<div class="row"><button class="primary" data-login="claude auth login">Sign in to Claude Code…</button><span class="small muted">opens a terminal here; follow it, then press Check again</span></div>`)}
+      ${card("codex", "Codex", "OpenAI's coding agent. Uses your ChatGPT sign-in or an OpenAI API key.", x,
+        x.ok ? "" : x.fix==="install" ? `<div class="small">Not installed on this computer: <a href="${esc(x.install)}" target="_blank">how to install Codex</a>.</div>`
+          : `<div class="row"><button class="primary" data-login="codex login">Sign in to Codex…</button></div>`)}
+      <div class="agentcard"><div class="row"><b>Use an API key instead</b>${Object.keys(keys).length?`<span class="st ok">✓ ${Object.entries(keys).map(([k,v])=>esc(k)+" "+esc(v)).join(", ")}</span>`:""}</div>
+        <div class="small muted">Paste a key from your provider. It's saved on this computer only (in ~/.config/espalier, readable only by you), never in the project, so it can't be committed.</div>
+        <div class="row"><select id="keyprov"><option value="anthropic">Anthropic (for Claude Code)</option><option value="openai">OpenAI (for Codex)</option></select>
+          <input id="keyval" type="password" placeholder="sk-…" autocomplete="off"><button id="keysave">Save key</button></div>
+        ${Object.keys(keys).map(k=>`<a class="small" data-forget-key="${esc(k)}">Forget the ${esc(k)} key</a>`).join(" ")}</div>
+      ${card("handoff", "My own agent", "No connection: Espalier writes a brief, and you give it to whatever agent you use (or write the code yourself).", st.handoff, "")}
+    </div><div id="conmsg"></div>`;
+  $("dlgfoot").innerHTML = `<span class="grow"></span><button id="concheck">Check again</button><button class="primary" id="dlgcancel">Done</button>`;
+  $("dlgcancel").onclick = async ()=>{ closeDialog(); lastState=""; await load(true); };
+  $("concheck").onclick = ()=>openConnect(note);
+  $("dlgbody").querySelectorAll("[data-use]").forEach(b=>b.onclick=async()=>{ await api("/api/agent", {agent:b.dataset.use}); $("agent").value = b.dataset.use; lastState=""; await load(true); openConnect(); });
+  $("dlgbody").querySelectorAll("[data-login]").forEach(b=>b.onclick=()=>{ closeDialog(); openTerminal(b.dataset.login);
+    toast("Follow the steps in the terminal below. When it says you're signed in, open the agent menu again and press Check again.", 12000); });
+  $("keysave").onclick = async ()=>{ const prov = $("keyprov").value, key = $("keyval").value;
+    try{ await api("/api/connect", {provider:prov, key, agent: prov==="anthropic" ? "claude" : "codex"}); $("keyval").value=""; lastState=""; await load(true); openConnect("Key saved."); }
+    catch(e){ $("conmsg").innerHTML = `<div class="dlgmsg bad">${esc(e.message)}</div>`; } };
+  $("dlgbody").querySelectorAll("[data-forget-key]").forEach(a=>a.onclick=async()=>{ await api("/api/connect", {provider:a.dataset.forgetKey, forget:true}); openConnect(); });
+}
+// ---- the terminal: your shell, in the project folder ----------------------------------------
+let term = null, termFit = null, termId = null, termSince = 0, termEl = null, termSize = "";
+function termHost(){ if(!termEl){ termEl = document.createElement("div"); termEl.id = "termhost"; } return termEl; }
+function openTerminal(command){
+  if(S?.welcome){  // no project open: the bottom panel is hidden, so the terminal opens in a dialog
+    $("dlgtitle").textContent = "Terminal"; $("dlgbody").innerHTML = `<div style="height:360px" id="termdlg"></div>`;
+    $("dlgfoot").innerHTML = `<span class="small muted grow">Your shell, in your home folder.</span><button class="primary" id="dlgcancel">Close</button>`;
+    $("dlg").classList.add("on"); $("termdlg").appendChild(termHost()); $("dlgcancel").onclick = closeDialog;
+  } else showPanel("terminal");
+  ensureTerminal(command);
+}
+async function ensureTerminal(command){
+  if(!window.Terminal){ termHost().innerHTML = `<div class="empty small">The terminal needs xterm.js from cdn.jsdelivr.net, which didn't load (offline?). Use your own terminal${command?`: <code>${esc(command)}</code>`:""}.</div>`; return; }
+  if(!term){
+    const dark = getComputedStyle(document.documentElement).getPropertyValue("--bg").trim();
+    term = new Terminal({fontSize:12.5, fontFamily:"ui-monospace, Menlo, monospace", cursorBlink:true, allowProposedApi:true,
+      theme:{background: dark || "#1e1e1e", foreground: getComputedStyle(document.documentElement).getPropertyValue("--fg").trim() || "#ddd"}});
+    termFit = new FitAddon.FitAddon(); term.loadAddon(termFit); term.open(termHost());
+    term.onData(d=>{ if(termId) api("/api/term/write", {id:termId, data:d}).catch(()=>{}); });
+    new ResizeObserver(()=>fitTerminal()).observe(termHost());
+  }
+  fitTerminal();
+  if(!termId){
+    const r = await api("/api/term/start", {cols: term.cols, rows: term.rows, command: command || null});
+    termId = r.id; termSince = 0; pollTerminal(termId);
+  } else if(command){ api("/api/term/write", {id:termId, data: command + "\r"}); }
+  term.focus();
+}
+function fitTerminal(){ if(!term || !termHost().isConnected) return; try{ termFit.fit(); }catch{ return; }
+  const size = term.cols + "x" + term.rows; if(termId && size!==termSize){ termSize = size; api("/api/term/resize", {id:termId, cols:term.cols, rows:term.rows}).catch(()=>{}); } }
+async function pollTerminal(id){
+  while(termId===id){
+    let r; try{ const res = await fetch(`/api/term/read?id=${id}&since=${termSince}`, {headers:{"X-Esp-Token":TOKEN}}); r = await res.json(); }
+    catch{ await new Promise(ok=>setTimeout(ok, 1000)); continue; }
+    if(r.data){ const bytes = Uint8Array.from(atob(r.data), c=>c.charCodeAt(0)); term.write(bytes); }
+    if(r.next!==undefined) termSince = r.next;
+    if(r.alive===false){ term.write("\r\n[the shell ended: open the Terminal tab again for a new one]\r\n"); termId = null; break; }
+    if(!r.data) await new Promise(ok=>setTimeout(ok, 30));
+  }
 }
 function closeProject(){ projectAction("close", {}); }
 async function projectAction(action, body){
@@ -881,11 +968,12 @@ function renderImportPreview(){
 function keepNewFields(){ if($("dlgname")){ dlg.name = $("dlgname").value; } if($("dlgdesc")){ dlg.describe = $("dlgdesc").value; } }
 function renderProjMenu(){
   const m = $("projmenu");
-  m.innerHTML = `<div data-m="welcome">🌿 Welcome</div><hr><div data-m="new">✏️ New project…</div><div data-m="import">⤵︎ Bring in existing code…</div><div data-m="open">📂 Open a project…</div>
+  m.innerHTML = `<div data-m="welcome">🌿 Welcome</div><hr><div data-m="connect">🔌 Connect an agent…</div><div data-m="terminal">⌨︎ Terminal</div><hr><div data-m="new">✏️ New project…</div><div data-m="import">⤵︎ Bring in existing code…</div><div data-m="open">📂 Open a project…</div>
     ${(S.recent||[]).filter(r=>r.path!==S.root).slice(0,5).map(r=>`<div data-r="${esc(r.path)}" title="${esc(r.path)}">↻ ${esc(r.name)}</div>`).join("")}
     ${S.welcome?"":`<hr><div data-m="close">✕ Close project</div>`}`;
   m.querySelectorAll("[data-m]").forEach(d=>d.onclick=()=>{ m.classList.remove("on"); const k = d.dataset.m;
-    if(k==="welcome"){ if(!S.welcome) openTab({kind:"welcome", name:"welcome"}); } else if(k==="close") closeProject(); else openDialog(k); });
+    if(k==="welcome"){ if(!S.welcome) openTab({kind:"welcome", name:"welcome"}); } else if(k==="close") closeProject();
+    else if(k==="connect") openConnect(); else if(k==="terminal") openTerminal(); else openDialog(k); });
   m.querySelectorAll("[data-r]").forEach(d=>d.onclick=()=>{ m.classList.remove("on"); projectAction("open", {path:d.dataset.r}); });
 }
 $("brand").onclick = e => { e.stopPropagation(); renderProjMenu(); $("projmenu").classList.toggle("on"); };
@@ -1125,7 +1213,7 @@ function showPanel(tab){ ptab = tab; panelOpen = true; store.set("ptab", ptab); 
 function renderPanel(){
   const probs = problems(), b = S.build, qs = (S.questions||[]).length;
   const sess = {running:"⟳", checking:"⟳", waiting_for_agent:"⏸", ready:"✓", failed:"✗", error:"✗"}[b.status] || "";
-  $("ptabs").innerHTML = [["problems",`Problems<span class="c">${probs.filter(p=>p.sev!=="info").length}</span>`],["questions",`Questions${qs?`<span class="c">${qs}</span>`:""}`],["session",`Session ${sess}`],["log","Output"]]
+  $("ptabs").innerHTML = [["problems",`Problems<span class="c">${probs.filter(p=>p.sev!=="info").length}</span>`],["questions",`Questions${qs?`<span class="c">${qs}</span>`:""}`],["session",`Session ${sess}`],["log","Output"],["terminal","Terminal"]]
     .map(([k,l])=>`<span class="ptab${ptab===k?" on":""}" data-p="${k}">${l}</span>`).join("") + `<span class="grow" style="flex:1"></span><button class="ghost" id="pclose" title="Hide panel">${panelOpen?"▾":"▴"}</button>`;
   $("ptabs").querySelectorAll(".ptab").forEach(el=>el.onclick=()=>showPanel(el.dataset.p));
   $("pclose").onclick = ()=>{ panelOpen = !panelOpen; store.set("panelOpen", panelOpen); renderChrome(); };
@@ -1140,22 +1228,25 @@ function renderPanel(){
         if(a==="code") goToCode(p.design, p.step); else if(a==="ev") goToEvidence(p.design, p.step); else openDesign(p.design, p.step); }; });
   } else if(ptab==="questions"){ body.innerHTML = questionCards(); wireQuestions(body); }
   else if(ptab==="session") renderSession(body);
+  else if(ptab==="terminal"){ body.innerHTML = ""; body.appendChild(termHost()); ensureTerminal(); }
   else { body.innerHTML = `<pre class="log" id="logpre">${esc(S.log||"(no output yet)")}</pre>`; body.scrollTop = body.scrollHeight; }
 }
 function buildStepper(b){
   // a build is: code is written (by an agent, or by you on hand-off) → compiled → approved
-  const stage = {running:0, waiting_for_agent:0, compiling:1, checking:1, failed:1, error:1, ready:2, passed:3}[b.status] ?? 0;
+  // "error": the agent never ran (not signed in, not installed), so nothing was written or compiled
+  const stage = {running:0, waiting_for_agent:0, error:0, compiling:1, checking:1, failed:1, ready:2, passed:3}[b.status] ?? 0;
   const failed = ["failed","error"].includes(b.status);
   const steps = [b.mode==="handoff" ? "Your agent writes code" : "Agent writes code", "Compiling", "Approve", "Version"];
-  const mark = i => i < stage || (i===3 && stage===3) ? "✓" : i===stage ? (failed && i===1 ? "✗" : i===1 && ["compiling","checking"].includes(b.status) ? "⚙" : "●") : "○";
-  const color = i => i===stage && failed && i===1 ? "var(--rem)" : i<=stage ? "var(--fg)" : "var(--muted)";
+  const failText = i => i===0 ? (b.mode==="handoff" ? "Your agent didn't finish" : "Agent couldn't start") : "Doesn't compile";
+  const mark = i => i < stage || (i===3 && stage===3) ? "✓" : i===stage ? (failed ? "✗" : i===1 && ["compiling","checking"].includes(b.status) ? "⚙" : "●") : "○";
+  const color = i => i===stage && failed ? "var(--rem)" : i<=stage ? "var(--fg)" : "var(--muted)";
   const flows = Object.entries(b.compile||{});
-  return `<div class="row small" style="gap:4px;margin-bottom:8px">${steps.map((t,i)=>`<span style="color:${color(i)}">${mark(i)} ${esc(i===1&&failed?"Doesn't compile":t)}</span>`).join(`<span class="muted">→</span>`)}</div>
+  return `<div class="row small" style="gap:4px;margin-bottom:8px">${steps.map((t,i)=>`<span style="color:${color(i)}">${mark(i)} ${esc(i===stage&&failed?failText(i):t)}</span>`).join(`<span class="muted">→</span>`)}</div>
     ${flows.length && stage>=1?`<div class="small" style="margin-bottom:8px">${flows.map(([f,st])=>`<div>${st==="compiles"?"✓":st==="doesn't compile"?"✗":st==="compiling"?"⚙":"·"} <span class="mono">${esc(f)}</span> <span class="${st==="compiles"?"vk-tested":st==="doesn't compile"?"vk-failed":"muted"}">${esc(st)}</span></div>`).join("")}</div>`:""}`;
 }
 function renderSession(body){
   const b = S.build, pl = S.plan || {}, rv = b.review || {};
-  const label = {running:`The agent is writing code (round ${b.round})`, compiling:"Compiling the code against the design", checking:"Compiling the code against the design", waiting_for_agent:"Waiting for your coding agent", ready:"It compiles: review and approve", passed:`Recorded version ${b.version}`, failed:"It doesn't compile", error:"Build error", idle:"No build running"}[b.status] || b.status;
+  const label = {running:`The agent is writing code (round ${b.round})`, compiling:"Compiling the code against the design", checking:"Compiling the code against the design", waiting_for_agent:"Waiting for your coding agent", ready:"It compiles: review and approve", passed:`Recorded version ${b.version}`, failed:"It doesn't compile", error:"The agent couldn't start", idle:"No build running"}[b.status] || b.status;
   const cmd = b.status==="waiting_for_agent" ? "Follow .espalier/build/brief.md" : pl.status==="waiting_for_agent" ? "Follow .espalier/plan/brief.md" : "";
   const warns = S.flows.flatMap(x=>(x.check?.warnings||[]).map(w=>`${x.name}: ${w}`));
   body.innerHTML = `<div class="session"><div class="info">
@@ -1185,6 +1276,7 @@ function renderSession(body){
 
 // ---- build / plan ------------------------------------------------------------------------
 function startBuild(){
+  if(S.agent_status?.ok===false && $("agent").value!=="handoff") return openConnect("Building needs an agent. Connect one (or choose “My own agent” to hand the brief to an agent you run yourself).");
   const pend = allDesigns().some(x=>x.changes?.length);
   if(!pend && !confirm("The design has no unbuilt changes. Rebuild anyway (e.g. to fix what doesn't compile)?")) return;
   showPanel("session"); act(()=>api("/api/build",{mode:$("agent").value}), "Build started");

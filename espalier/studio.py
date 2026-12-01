@@ -52,6 +52,8 @@ def make_handler(project: Project | None, home: str | None = None) -> type[BaseH
 
 
 def serve(project: Project | None, port: int = 8770, open_browser: bool = True) -> None:
+    from espalier import credentials
+    credentials.apply_env()  # a saved API key reaches the agents this studio starts
     handler = make_handler(project)
     server = ThreadingHTTPServer(("127.0.0.1", port), handler)
     url = f"http://127.0.0.1:{port}/"
@@ -62,6 +64,9 @@ def serve(project: Project | None, port: int = 8770, open_browser: bool = True) 
         server.serve_forever()
     except KeyboardInterrupt:
         pass
+    finally:
+        from espalier import terminal
+        terminal.stop_all()
 
 
 class _Handler(BaseHTTPRequestHandler):
@@ -86,6 +91,19 @@ class _Handler(BaseHTTPRequestHandler):
                 self._json({"welcome": True, "recent": recent_projects(), "home": self.home})
             else:
                 self._json({**self.project.snapshot(), "recent": recent_projects(), "home": self.home})
+        elif path == "/api/term/read":
+            if self.headers.get("X-Esp-Token") != TOKEN:
+                self._send(HTTPStatus.FORBIDDEN, "missing token", "text/plain")
+                return
+            import base64
+            from espalier import terminal
+            q = parse_qs(urlparse(self.path).query)
+            try:
+                out = terminal.read((q.get("id") or [""])[0], int((q.get("since") or ["0"])[0]))
+            except KeyError as exc:
+                self._json({"error": str(exc), "alive": False}, HTTPStatus.GONE)
+                return
+            self._json({**out, "data": base64.b64encode(out["data"]).decode()})
         elif path == "/api/browse":
             if self.headers.get("X-Esp-Token") != TOKEN:
                 self._send(HTTPStatus.FORBIDDEN, "missing token", "text/plain")
@@ -130,6 +148,45 @@ class _Handler(BaseHTTPRequestHandler):
         body = json.loads(self.rfile.read(length) or b"{}")
         parts = urlparse(self.path).path.strip("/").split("/")
         try:
+            if parts[:2] == ["api", "connect"]:  # an API key, kept outside every project (see credentials.py)
+                from espalier import credentials
+                from espalier.workspace import Project as _P
+                if body.get("forget"):
+                    credentials.forget(str(body["provider"]))
+                else:
+                    credentials.save(str(body.get("provider") or ""), str(body.get("key") or ""))
+                if body.get("agent") and self.app.project is not None:
+                    self.app.project.set_config(agent=str(body["agent"]))
+                _P._agent_cache = None
+                self._json({"connected": credentials.connected()})
+                return
+            if parts[:2] == ["api", "agent"]:  # choose the agent, and look again whether it's ready
+                from espalier.workspace import Project as _P, agent_status
+                if body.get("agent") and self.app.project is not None:
+                    self.app.project.set_config(agent=str(body["agent"]))
+                _P._agent_cache = None
+                from espalier import credentials
+                self._json({a: agent_status(a) for a in ("claude", "codex", "handoff")} | {"keys": credentials.connected()})
+                return
+            if parts[:2] == ["api", "term"]:  # the studio's terminal: works with or without a project open
+                from espalier import terminal
+                op = parts[2] if len(parts) > 2 else ""
+                if op == "start":
+                    cwd = str(self.app.project.root) if self.app.project else self.home
+                    self._json({"id": terminal.start(cwd, int(body.get("cols") or 100), int(body.get("rows") or 24),
+                                                     body.get("command") or None), "cwd": cwd})
+                elif op == "write":
+                    terminal.write(str(body["id"]), str(body.get("data") or ""))
+                    self._json({})
+                elif op == "resize":
+                    terminal.resize(str(body["id"]), int(body["cols"]), int(body["rows"]))
+                    self._json({})
+                elif op == "stop":
+                    terminal.stop(str(body["id"]))
+                    self._json({})
+                else:
+                    self._json({"error": "unknown terminal action"}, HTTPStatus.NOT_FOUND)
+                return
             if parts[:1] == ["api"] and parts[1:2] and parts[1] in ("open", "new", "example", "close", "forget",
                                                                  "import-preview", "import"):
                 self._json(self._project_action(parts[1], body))

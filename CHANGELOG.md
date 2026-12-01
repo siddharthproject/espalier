@@ -3,6 +3,27 @@
 What changed in Espalier, newest first. Each entry says what you can now do, and the compiler idea it
 comes from where there is one.
 
+## 2026-12-01 · Connect an agent, and a terminal in the studio
+
+### Added
+- **Connect an agent** (studio: the status bar, the project menu, or the bar's first step when nothing is
+  connected). It shows whether Claude Code and Codex are installed and signed in (`claude auth status`), with a
+  Sign in button for each, a field for an Anthropic or OpenAI API key, and "My own agent" for hand-off. Keys are
+  saved in `~/.config/espalier/credentials.json` (readable only by you, never in a project) and passed to the
+  agents Espalier starts.
+- **A terminal in the studio** (bottom panel, Terminal tab): your shell in the project folder, so sign-ins and
+  commands don't need another app. Sign in buttons open it with the login command already running.
+- When the agent isn't ready, "Connect an agent" is the lifecycle's next step, and Build opens the connect screen
+  instead of failing.
+
+### Fixed
+- The session panel said "✓ Agent writes code → ✗ Doesn't compile" when the agent never started; it now says
+  "✗ Agent couldn't start".
+
+### Not yet verified
+- A real build through a signed-in Claude Code from the studio has not been run end to end yet; until now the
+  agent path was only tested with a stand-in agent.
+
 ## 2026-11-30 · Project lifecycle and import
 
 ### Added

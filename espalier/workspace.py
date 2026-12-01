@@ -295,6 +295,7 @@ class Project:
         except subprocess.TimeoutExpired as exc:
             raise WorkspaceError("the model took longer than 3 minutes") from exc
         if done.returncode != 0:
+            Project._agent_cache = None  # look again: it may have just signed out
             self._model_status(False, done.stderr + done.stdout)
             raise WorkspaceError(_agent_failure(done.returncode, done.stderr + done.stdout))
         self._model_status(True)
@@ -307,9 +308,26 @@ class Project:
             pass
 
     def model_ok(self) -> bool | None:
-        """Whether the last call to a model worked: None if none was tried yet."""
+        """Whether the agent can run: Claude Code's own sign-in state when that's the agent, else whether the last
+        call to a model worked (None when nobody knows yet)."""
+        live = self.agent_status().get("ok")
+        if live is not None:
+            return live
         path = self.state / "model.json"
         return json.loads(path.read_text()).get("ok") if path.exists() else None
+
+    _agent_cache: tuple[float, dict[str, Any]] | None = None
+
+    def agent_status(self) -> dict[str, Any]:
+        """Is the configured agent ready to draft and build? (checked at most every 20 seconds)"""
+        if os.environ.get("ESP_LLM_CMD") or os.environ.get("SOS_LLM_CMD"):
+            return {"ok": None, "agent": self.config.get("agent")}
+        agent = str(self.config.get("agent") or "claude")
+        if Project._agent_cache and Project._agent_cache[1].get("agent") == agent and time.time() - Project._agent_cache[0] < 20:
+            return Project._agent_cache[1]
+        status = agent_status(agent)
+        Project._agent_cache = (time.time(), status)
+        return status
 
     def scaffold(self) -> list[str]:
         """Add a failing stub to the rules file for every design rule without a definition, and a harness
@@ -595,6 +613,15 @@ class Project:
         with (self.state / "build" / "log.txt").open("a") as fh:
             fh.write(text.rstrip("\n") + "\n")
 
+    def set_config(self, **changes: Any) -> dict[str, Any]:
+        """Change settings in espalier.json, keeping everything else in it as it is."""
+        path = self.root / CONFIG_FILE
+        current = json.loads(path.read_text()) if path.exists() else {}
+        current.update(changes)
+        path.write_text(json.dumps(current, indent=2) + "\n")
+        self.config.update(changes)
+        return current
+
     # --- the lifecycle: where the project stands, and the one next step -------------
 
     def brief_path(self) -> Path:
@@ -658,7 +685,15 @@ class Project:
             return {"stage": key, "label": label, "why": why, "action": action, "cli": cli}
 
         no_model = self.model_ok() is False
+        agent = self.agent_status()
         if build in ("running", "compiling", "checking"):
+            step = nxt("build", "Wait for the build", "an agent is building; it compiles before it stops", "watch", "esp status")
+        elif agent.get("ok") is False and (not steps or missing):
+            step = nxt("design" if not steps else "build", "Connect an agent",
+                       f"{agent.get('why', 'no agent is connected')}: connect Claude Code, Codex or an API key so Espalier "
+                       "can draft and build (or skip it and do it yourself)", "connect",
+                       agent.get("login") or "esp connect")
+        elif build in ("running", "compiling", "checking"):
             step = nxt("build", "Wait for the build", "an agent is building; it compiles before it stops", "watch", "esp status")
         elif not steps and no_model:
             step = nxt("design", "Add the first step",
@@ -1716,7 +1751,7 @@ class Project:
             "build": asdict(self.build_state()), "log": self.build_log(80),
             "questions": self._safe(self.questions, []), "plan": self.plan_state(), "plan_modes": PLAN_MODES,
             "tests": self._safe(self.tests, []), "builtin_steps": BUILTIN_PHRASES,
-            "lifecycle": self._safe(self.lifecycle, None),
+            "lifecycle": self._safe(self.lifecycle, None), "agent_status": self.agent_status(),
         }
 
     @staticmethod
@@ -2064,12 +2099,41 @@ def _mutant_key(m: dict[str, Any]) -> str:
     return f"{m['box']}|{m['kind']}|{m['change']}"
 
 
+def agent_status(agent: str) -> dict[str, Any]:
+    """Whether an agent can run here, how it is connected, and how to connect it if not."""
+    from espalier.credentials import PROVIDERS
+    names = {"claude": "Claude Code", "codex": "Codex", "handoff": "your own agent"}
+    out: dict[str, Any] = {"agent": agent, "name": names.get(agent, agent)}
+    if agent == "handoff":
+        return out | {"ok": None, "how": "you give the brief to your own agent"}
+    binary = shutil.which(agent)
+    key_env = {"claude": PROVIDERS["anthropic"]["env"], "codex": PROVIDERS["openai"]["env"]}.get(agent, "")
+    if binary is None:
+        return out | {"ok": False, "why": f"{names.get(agent, agent)} isn't installed on this computer",
+                      "fix": "install", "install": {"claude": "https://claude.com/claude-code",
+                                                   "codex": "https://github.com/openai/codex"}.get(agent, "")}
+    if key_env and os.environ.get(key_env):
+        return out | {"ok": True, "how": "API key"}
+    try:
+        if agent == "claude":
+            done = subprocess.run([binary, "auth", "status", "--json"], capture_output=True, text=True, timeout=10)
+            ok = bool(json.loads(done.stdout or "{}").get("loggedIn"))
+        else:
+            done = subprocess.run([binary, "login", "status"], capture_output=True, text=True, timeout=10)
+            ok = done.returncode == 0 and "not" not in (done.stdout + done.stderr).lower()
+    except (subprocess.TimeoutExpired, ValueError, OSError):
+        return out | {"ok": None}
+    login = {"claude": "claude auth login", "codex": "codex login"}.get(agent, "")
+    return out | ({"ok": True, "how": "signed in"} if ok else
+                  {"ok": False, "why": f"{names.get(agent, agent)} isn't signed in", "fix": "login", "login": login})
+
+
 def _agent_failure(agent: str | int, output: str) -> str:
     name = _AGENT_NAMES.get(str(agent), "The model") if isinstance(agent, str) else "Claude Code"
     lowered = output.lower()
     if "authenticate" in lowered or "login" in lowered or "log in" in lowered:
-        return (f"{name} isn't signed in. To use it, run `claude` once in a terminal and log in, then try again. "
-                "Or go on without it: add the steps yourself, and write the code from `esp scaffold`'s stubs.")
+        return (f"{name} isn't signed in. Sign in: press Sign in (or run `claude auth login` in a terminal), then "
+                "try again. Or go on without it: add the steps yourself, and write the code from `esp scaffold`'s stubs.")
     if isinstance(agent, int):
         return f"Claude Code exited with code {agent}: {output.strip()[-400:]}"
     return f"{output.strip()[-600:]}"
