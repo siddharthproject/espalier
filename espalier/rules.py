@@ -6,7 +6,7 @@ run satisfies it, or a short counterexample describing the violation.
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from typing import Any
 
 from espalier.annotate import Span
@@ -31,6 +31,7 @@ class RunContext:
     span: Span
     root: Span | None
     world: Any
+    spans: list = field(default_factory=list)  # every span of the run set being checked (a rule that walks a run's steps uses these)
 
     @property
     def failed(self) -> bool:
@@ -110,12 +111,13 @@ def frame_rule(node_id: str, text: str, allowed: list[str]) -> "Rule":
 def outside_rule(node_id: str, text: str, spans: list) -> "Rule":
     """Every change to the watched state happens inside some box: between one box finishing and the next
     starting (or before the first, or after the last), nothing may change."""
-    children: dict[int, list] = {}
-    for s in spans:
-        if s.parent_id is not None:
-            children.setdefault(s.parent_id, []).append(s)
-
     def between(ctx: RunContext) -> str | None:
+        # the steps of the run being checked: span numbers restart at 1 in every recording, so never look
+        # them up in a list captured from another one (the harness's)
+        children: dict[int, list] = {}
+        for s in (ctx.spans or spans):
+            if s.parent_id is not None:
+                children.setdefault(s.parent_id, []).append(s)
         if ctx.before is None and ctx.after is None:
             return ("the harness watches no state, so changes between boxes can't be seen. "
                     "Call espalier.watch(lambda: <your state>) at the start of the harness's run().")

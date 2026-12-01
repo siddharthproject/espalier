@@ -216,10 +216,10 @@ def check_rules(rules: list[Rule], spans: list[Span], design: Design, world: Any
         reads: set[str] = set()
         for span in (s for s in spans if s.node_id == item.node_id and not s.overridden):
             root = _flow_root(span, by_id, design.flow)
-            context = _WatchedContext(span=_Watched(span, reads), root=root, world=world)
+            context = _WatchedContext(span=_Watched(span, reads), root=root, world=world, spans=spans)
             context._reads = reads
             outcome = _evaluate(item, context)
-            context = RunContext(span=span, root=root, world=world)
+            context = RunContext(span=span, root=root, world=world, spans=spans)
             if outcome == NOT_APPLICABLE:
                 result.not_applicable += 1
                 continue
@@ -325,7 +325,7 @@ def _probe_sensitivity(item: Rule, passing: list[RunContext], result: RuleResult
             variants += [replace(context.span, inputs=v) for v in _cross_variants(context.span.inputs, other_inputs) + _variants(context.span.inputs)]
         for variant_span in variants:
             result.probes += 1
-            altered = RunContext(span=variant_span, root=context.root, world=context.world)
+            altered = RunContext(span=variant_span, root=context.root, world=context.world, spans=context.spans)
             outcome = _evaluate(item, altered)
             if outcome and outcome != NOT_APPLICABLE and not isinstance(outcome, _RuleCrash):
                 result.sensitivity = "sensitive"

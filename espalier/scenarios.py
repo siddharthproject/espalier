@@ -398,7 +398,7 @@ def _rules_on(spans: list[annotate.Span], rules: list[Any], world: Any) -> list[
             root = span
             while root.parent_id is not None and root.parent_id in by_id:
                 root = by_id[root.parent_id]
-            outcome = _evaluate(item, RunContext(span=span, root=root, world=world))
+            outcome = _evaluate(item, RunContext(span=span, root=root, world=world, spans=spans))
             if outcome == NOT_APPLICABLE or isinstance(outcome, _RuleCrash):
                 continue  # a rule that needs the harness's world can't judge a scenario's run
             out.append({"rule": item.description, "node": item.node_id,

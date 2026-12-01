@@ -35,6 +35,9 @@ comes from where there is one.
 - Build refuses an empty design, and an empty design no longer shows Build or Compile as done.
 
 ### Fixed
+- **"State changes only inside the boxes" no longer fails scenarios that are fine.** The rule looked up a run's steps by run
+  number in the harness's recording, but numbers restart at 1 in every recording, so a scenario was compared with an
+  unrelated run. It now uses the steps of the run it is checking.
 - The hook commands accepted only the plan and build stages, so the verify stage's hooks (and the new design stage's)
   would have crashed, and a crashed hook blocks the agent. They accept every stage now, with a test that runs them.
 
