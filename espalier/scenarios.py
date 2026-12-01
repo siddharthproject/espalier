@@ -121,7 +121,9 @@ class StepDef:
 
     def __post_init__(self) -> None:
         parts = re.split(r"(\{\w+\})", self.pattern)
-        expr = "".join(f'(?P<{p[1:-1]}>"[^"]*"|\'[^\']*\'|\\S+)' if re.fullmatch(r"\{\w+\}", p) else re.escape(p) for p in parts)
+        def hole(p: str) -> str:  # a placeholder is one word or a quoted string; {rest} takes everything that is left
+            return "(?P<rest>.+)" if p == "{rest}" else f'(?P<{p[1:-1]}>"[^"]*"|\'[^\']*\'|\\S+)'
+        expr = "".join(hole(p) if re.fullmatch(r"\{\w+\}", p) else re.escape(p) for p in parts)
         self.regex = re.compile(f"^{expr}$", re.I)
 
     def match(self, text: str) -> dict[str, Any] | None:
@@ -269,6 +271,27 @@ def _builtin_steps() -> list[StepDef]:
         if ctx.error is None or str(message).lower() not in str(ctx.error).lower():
             raise StepFailed(f"expected a failure mentioning '{message}', got {ctx.error!r}")
 
+    @add("it is rejected")
+    def rejected(ctx: TestContext) -> None:
+        if ctx.error is None:
+            raise StepFailed("it was not rejected (it did not fail)")
+
+    @add("it is rejected with {message}")
+    def rejected_with(ctx: TestContext, message: str) -> None:
+        fails_with(ctx, message)
+
+    @add("it raises {message}")
+    def raises(ctx: TestContext, message: str) -> None:
+        err = ctx.error  # the failure's type name or its message mentions it, e.g. ValueError
+        said = f"{type(err).__name__} {err}" if isinstance(err, BaseException) else str(err)
+        if err is None or str(message).lower() not in said.lower():
+            raise StepFailed(f"expected a failure mentioning '{message}', got {err!r}")
+
+    @add("it is reported as {rest}")
+    def reported_as(ctx: TestContext, rest: str) -> None:
+        if ctx.error is None:
+            raise StepFailed(f"nothing was reported (expected a failure described as '{rest}')")
+
     @add("it succeeds")
     def succeeds(ctx: TestContext) -> None:
         if ctx.error is not None:
@@ -284,8 +307,11 @@ def _builtin_steps() -> list[StepDef]:
 BUILTIN_PHRASES = [
     '"<box>" takes "<arrow>"', '"<box>" ran', '"<box>" did not run', '"<box>" ran <n> times',
     '"<box>" answers within <ms> ms', '"<box>" answers within <ms> ms for <pct>% of runs',
-    "it fails", 'it fails with "<message>"', "it succeeds", EXPLORE,
+    "it fails", 'it fails with "<message>"', "it is rejected", 'it is rejected with "<message>"', 'it raises "<error>"',
+    'it is reported as "<description>"', "it succeeds", EXPLORE,
 ]
+# a Then line that starts like this says the scenario is expected to fail, so a raised error is not a surprise
+FAILURE_WORDS = ("it fails", "it is rejected", "it raises", "it is reported as")
 
 
 # --- running ---------------------------------------------------------------------------------
@@ -333,9 +359,9 @@ def run_scenario(s: Scenario, steps: list[StepDef], designs: dict[str, Design], 
         annotate.stop_recording()
     elapsed = time.perf_counter() - started
     spans = recorder.spans
-    checked_failure = any(r["status"] == "passed" and r["text"].lower().startswith("it fails") for r in results)
+    checked_failure = any(r["status"] == "passed" and r["text"].lower().startswith(FAILURE_WORDS) for r in results)
     if status == "passed" and ctx.error is not None and not checked_failure and not s.exploration:
-        status, message = "failed", f"the system raised {ctx.error!r} and no step expected it (add “Then it fails”)"
+        status, message = "failed", f"the system raised {ctx.error!r} and no step expected it (add a Then line such as “it fails”, “it is rejected” or “it raises ValueError”)"
     covered = _rules_on(spans, rules or [], ctx.world)
     broke = [c for c in covered if c["outcome"] == "broke"]
     if status == "passed" and broke:

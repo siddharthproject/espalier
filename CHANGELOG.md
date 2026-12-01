@@ -6,6 +6,9 @@ comes from where there is one.
 ## 2026-12-01 · Design and build with your agent, held to the design
 
 ### Fixed
+- **A scenario can say a failure is expected in plain words.** Besides "it fails", a Then line can be "it is rejected", "it is rejected with …",
+  "it raises ValueError" or "it is reported as <anything>". Before, only a line starting "it fails" counted, so a design that said "it is reported
+  as an invalid version" could not be built as written. A step placeholder named `{rest}` takes everything left on the line.
 - **`esp compile` compiles every flow.** With several flows and no `--flow` it used to compile only the first and print one verdict, so you
   thought the project compiled. It now compiles all of them, and the commands that change or show one flow (`rule`, `add-step`, `show`,
   and so on) ask you to say which with `--flow` instead of quietly using the first. It also no longer prints a receipt path that isn't there.

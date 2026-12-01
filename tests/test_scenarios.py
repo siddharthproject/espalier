@@ -207,3 +207,21 @@ def test_a_test_knows_when_its_box_changed(project: Project):
     project.edit("orders", "add_rule", step="save", text="never stores a negative total")
     stale = {t["name"]: t["stale"] for t in project.tests()}
     assert stale["a small order is saved"] == ["orders.save"] and stale["a big order goes to review"] == []
+
+
+def test_a_scenario_can_say_a_failure_is_expected_in_plain_words(tmp_path):
+    from espalier.scenarios import parse_feature, run_scenario, take_steps
+    text = ("Feature: f\n\n  Scenario: bad input is rejected\n    Given nothing\n    When it runs\n    Then it is rejected\n"
+            "\n  Scenario: it raises\n    Given nothing\n    When it runs\n    Then it raises ValueError\n"
+            "\n  Scenario: reported\n    Given nothing\n    When it runs\n    Then it is reported as an invalid thing\n")
+    from espalier.scenarios import given, when
+    @given("nothing")
+    def nothing(ctx):
+        return None
+    @when("it runs")
+    def runs(ctx):
+        raise ValueError("invalid thing")
+    steps = take_steps()
+    for sc in parse_feature(text):
+        result = run_scenario(sc, steps, {})
+        assert result["status"] == "passed", (sc.name, result)
