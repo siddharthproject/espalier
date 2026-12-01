@@ -31,6 +31,24 @@ comes from where there is one.
 - The hook commands accepted only the plan and build stages, so the verify stage's hooks (and the new design stage's)
   would have crashed, and a crashed hook blocks the agent. They accept every stage now, with a test that runs them.
 
+### The simple screen (replaces the busy one)
+- One window: the design on top, your agent (Claude Code, Codex, or your own command) in a terminal below that starts
+  with the project, and a header with a Changes / Draft / Built switch, one status line and one button.
+- **Changes** draws the draft over the built design: added steps green, changed amber, removed ones kept in place in
+  red and dashed, with a list of what changed beneath. **Draft** is the design the next build will make; **Built** is
+  the frozen design the code was generated from.
+- **Build** tells the agent already running in the terminal to build (or starts one), after Espalier has written the
+  code skeleton and put the project in build mode. When the agent says it's done, Espalier compiles it as the build
+  and sends any errors straight back to the agent until it compiles; **Save version** then records it.
+- A project that has code but no design says so on the screen, with a button to draw the design from the code.
+- Everything else (files, versions, tests, questions, the old panels) is one menu item away: "Show all panels".
+- The agent works freely while designing. The hooks no longer block code or tests there; only Espalier's own state
+  and anywhere outside the project are off limits. While building, the design is frozen.
+
+### Fixed
+- When an agent finished a build, the compile gate crashed and silently did nothing (an `else:` had been dropped from
+  the stop hook). It now compiles the build and returns failures to the agent; a test covers it.
+
 ### Verified for real
 - With Claude Code signed in: a description in words became a five-step design with rules, a background build wrote
   the code against it, and it compiled. The design conversation launches Claude Code in the studio's terminal.

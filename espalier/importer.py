@@ -75,14 +75,67 @@ class ImportPlan:
         return asdict(self)
 
 
+def _own_files(root: Path) -> tuple[set[str], set[str]]:
+    """When the folder is already an Espalier project: its checks (files) and its designs folder, which are
+    Espalier's, not the project's code."""
+    for name in ("espalier.json", "semantic-os.json"):
+        if (root / name).is_file():
+            try:
+                cfg = json.loads((root / name).read_text())
+            except ValueError:
+                cfg = {}
+            files = {str(cfg.get(k, d)).strip("/") for k, d in (("rules", "checks/rules.py"), ("harness", "checks/harness.py"),
+                                                                ("steps", "checks/steps.py"))}
+            return files, {str(cfg.get("designs", "design")).strip("/")}
+    return set(), set()
+
+
 def _py_files(root: Path) -> list[Path]:
+    """The project's Python code: not its virtualenvs and caches, not Espalier's own files (designs, checks), and
+    not the code of other Espalier projects nested elsewhere. A nested project inside this project's own code
+    folder (a mistaken import there) counts as code, minus its Espalier files."""
+    own_files, own_dirs = _own_files(root)
+    code_dir = ""
+    for name in ("espalier.json", "semantic-os.json"):
+        if (root / name).is_file():
+            try:
+                code_dir = str(json.loads((root / name).read_text()).get("code", "")).strip("/.")
+            except ValueError:
+                pass
+    nested: list[Path] = []
+    for marker in ("espalier.json", "semantic-os.json"):
+        nested += [m.parent for m in root.rglob(marker) if m.parent != root
+                   and not any(part in SKIP_DIRS for part in m.relative_to(root).parts)]
+    skipped: set[Path] = set()  # whole nested projects elsewhere
+    skipped_files: set[Path] = set()  # Espalier's own files inside nested projects in the code folder
+    skipped_dirs: set[Path] = set()
+    for n in nested:
+        inside_code = bool(code_dir) and (n == root / code_dir or (root / code_dir) in n.parents)
+        if inside_code:
+            files, dirs = _own_files(n)
+            skipped_files |= {n / f for f in files}
+            skipped_dirs |= {n / d for d in dirs}
+        else:
+            skipped.add(n)
     out = []
     for p in sorted(root.rglob("*.py")):
-        rel = p.relative_to(root).parts
-        if any(part in SKIP_DIRS or part.startswith(".") for part in rel[:-1]):
+        rel = p.relative_to(root)
+        if any(part in SKIP_DIRS or part.startswith(".") for part in rel.parts[:-1]):
+            continue
+        if rel.as_posix() in own_files or rel.parts[0] in own_dirs:
+            continue
+        if any(n in p.parents for n in skipped) or p in skipped_files or any(d in p.parents for d in skipped_dirs):
             continue
         out.append(p)
     return out
+
+
+def enclosing_project(folder: Path) -> Path | None:
+    """The Espalier project this folder sits inside (not the folder itself), if any."""
+    for parent in folder.resolve().parents:
+        if (parent / "espalier.json").is_file() or (parent / "semantic-os.json").is_file():
+            return parent
+    return None
 
 
 def _is_test(rel: Path) -> bool:
@@ -248,6 +301,11 @@ def _label(name: str) -> str:
 def analyze(root: Path, entry: str | None = None, flow: str | None = None) -> ImportPlan:
     """Work out the import without writing anything: the preview a person approves."""
     root = root.resolve()
+    outer = enclosing_project(root)
+    if outer is not None:
+        return ImportPlan(root=str(root), flow="", code=".", tests=[], entry=None, entry_candidates=[], notes=[
+            f"This folder is inside the Espalier project {outer.name} ({outer}). A project can't live inside another one: "
+            f"open {outer.name} and use “Draw the design from this code” there, or run `esp import` in {outer}."])
     funcs, code_files, test_files, trees = _read(root)
     _resolve_calls(funcs, trees)
     candidates = _entry_candidates(funcs, trees, test_files)

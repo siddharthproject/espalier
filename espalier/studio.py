@@ -103,7 +103,7 @@ class _Handler(BaseHTTPRequestHandler):
             except KeyError as exc:
                 self._json({"error": str(exc), "alive": False}, HTTPStatus.GONE)
                 return
-            self._json({**out, "data": base64.b64encode(out["data"]).decode()})
+            self._json({**out, "data": base64.b64encode(out["data"]).decode(), "fg": terminal.foreground((q.get("id") or [""])[0])})
         elif path == "/api/browse":
             if self.headers.get("X-Esp-Token") != TOKEN:
                 self._send(HTTPStatus.FORBIDDEN, "missing token", "text/plain")

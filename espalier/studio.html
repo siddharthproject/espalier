@@ -25,6 +25,24 @@ a{color:var(--accent);cursor:pointer;text-decoration:none} a:hover{text-decorati
 .app{display:grid;grid-template-rows:38px auto 1fr 24px;height:100vh}
 .journey{display:flex;align-items:center;gap:6px;padding:6px 12px;border-bottom:1px solid var(--line);background:var(--side);font-size:12.5px;flex-wrap:wrap}
 .journey:empty{display:none} body.noproject .journey{display:none}
+body.simple .journey,body.simple .activity,body.simple .side,body.simple .gutter,body.simple .insp,body.simple .tabs,body.simple .status,body.simple .cmd,body.simple #agentchip,body.simple .crumbbar,body.simple .legend{display:none!important}
+body.simple .app{grid-template-rows:44px minmax(0,1fr)} body.simple .work{grid-template-columns:minmax(0,1fr)}
+body.simple .editrow{grid-template-columns:minmax(0,1fr)} body.simple .center{grid-template-rows:minmax(0,1fr) minmax(220px,42vh)}
+body.simple.noproject .center{grid-template-rows:minmax(0,1fr) 0}
+.simplebar{display:none;flex:1;align-items:center;gap:10px;min-width:0;margin-left:8px} body.simple:not(.noproject) .simplebar{display:flex}
+.simplebar .st{color:var(--muted);font-size:12.5px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:1}
+.vsw{display:inline-flex;border:1px solid var(--line);border-radius:7px;overflow:hidden} .vsw button{border:0;border-radius:0;padding:4px 11px;font-size:12.5px;background:transparent}
+.vsw button.on{background:var(--sel);font-weight:600} .vsw button:disabled{opacity:.4}
+body.simple #content{overflow:auto} body.simple #content .canvas{height:auto;min-height:150px;overflow:visible}
+.chg{display:grid;gap:4px;padding:10px 16px 16px;font-size:13px;border-top:1px solid var(--line);margin-top:8px} .chg .row{display:flex;gap:10px;align-items:baseline}
+.chg b{font-size:11px;text-transform:uppercase;letter-spacing:.04em;min-width:64px} .chg .a{color:var(--add)} .chg .r{color:var(--rem)} .chg .c{color:var(--chg)}
+.simpletitle{padding:6px 16px 0;font-size:12px;color:var(--muted)}
+.emptyd{max-width:520px;margin:64px auto;padding:0 20px;display:grid;gap:12px} .emptyd h2{margin:0;font-size:20px}
+.jbtn{display:inline-flex;align-items:center;gap:7px;padding:5px 14px;border-radius:99px;border:1px solid var(--line);background:var(--bg);color:var(--muted);font-size:13px;cursor:pointer}
+.jbtn .d{width:17px;height:17px;border-radius:50%;display:inline-grid;place-items:center;font-size:10px;font-weight:600;border:1px solid var(--line)}
+.jbtn.done{color:var(--fg)} .jbtn.done .d{background:var(--add);border-color:var(--add);color:#fff}
+.jbtn.now{background:var(--accent);border-color:var(--accent);color:var(--accent-fg);font-weight:600} .jbtn.now .d{background:transparent;border-color:currentColor;color:inherit}
+.jbtn:disabled{opacity:.5;cursor:default} .jwhy{color:var(--muted);margin-left:10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0;flex:1;font-size:12.5px}
 .jstep{display:inline-flex;align-items:center;gap:6px;padding:3px 10px;border-radius:99px;border:1px solid var(--line);color:var(--muted);white-space:nowrap}
 .jstep .d{width:16px;height:16px;border-radius:50%;display:inline-grid;place-items:center;font-size:10px;font-weight:600;border:1px solid var(--line)}
 .jstep.done{color:var(--fg)} .jstep.done .d{background:var(--add);border-color:var(--add);color:#fff}
@@ -53,6 +71,7 @@ a{color:var(--accent);cursor:pointer;text-decoration:none} a:hover{text-decorati
 .cmd kbd{margin-left:auto} .cmd span{white-space:nowrap;overflow:hidden;text-overflow:ellipsis;min-width:0}
 kbd{font:11px ui-monospace,Menlo,monospace;border:1px solid var(--line);border-bottom-width:2px;border-radius:4px;padding:0 4px;color:var(--muted)}
 .work{display:grid;grid-template-columns:44px var(--side-w) 4px minmax(0,1fr);min-height:0}
+.activity button{display:grid;gap:1px;justify-items:center;width:100%;padding:6px 0;line-height:1} .activity button i{font-style:normal;font-size:16px} .activity button small{font-size:9.5px;color:var(--muted)}
 .activity{background:var(--panel);border-right:1px solid var(--line);display:flex;flex-direction:column;align-items:center;padding-top:6px;gap:2px}
 .activity button{width:36px;height:36px;border:none;background:none;border-radius:6px;font-size:16px;position:relative;color:var(--muted)}
 .activity button.on{color:var(--fg);background:var(--hover)} .activity button.on::before{content:"";position:absolute;left:-4px;top:8px;bottom:8px;width:2px;background:var(--accent)}
@@ -184,9 +203,11 @@ body.noproject .work{grid-template-columns:minmax(0,1fr)} body.noproject .center
 </style></head><body>
 <div class="app">
   <div class="top">
-    <span class="brand" id="brand" title="Project: welcome, open, new, close">🌿 Espalier <span class="proj" id="proj"></span> ▾</span>
+    <span class="brand" id="brand" title="Projects, files, versions, settings">🌿 Espalier <span class="proj" id="proj"></span> ▾</span>
+    <div class="simplebar" id="simplebar"></div>
     <div class="cmd" id="cmdbtn">⌕ <span>Go to a box, file or command, or describe a change…</span><kbd>⌘K</kbd></div>
-    <span class="projonly" style="display:contents"><select id="planmode" title="How the agent plans: what it may decide on its own"></select>
+    <span class="grow" style="flex:1"></span><button id="agentchip" class="projonly ghost" title="Which agent works with you, and whether it's connected"></button>
+    <span class="projonly" style="display:none"><select id="planmode" title="How the agent plans: what it may decide on its own"></select>
     <button id="planbtn" title="The agent fills in how each box works (inner layers, decisions), without code">▶ Plan</button>
     <select id="agent" title="Which agent plans and builds"><option value="claude">Claude Code</option><option value="codex">Codex</option><option value="handoff">my own agent</option></select>
     <button id="buildbtn" title="An agent writes code against the design; it is compiled before you approve">▶ Build with agent</button>
@@ -195,12 +216,12 @@ body.noproject .work{grid-template-columns:minmax(0,1fr)} body.noproject .center
   <div class="journey" id="journey"></div>
   <div class="work">
     <div class="activity" id="activity">
-      <button data-s="design" title="Design (your flows, their boxes and inner layers)">◇</button>
-      <button data-s="files" title="Files">▤</button>
-      <button data-s="changes" title="Not built yet">±<span class="badge" id="b-changes" hidden></span></button>
-      <button data-s="tests" title="Tests: run on demand, or move into the compiler">⚗<span class="badge" id="b-tests" hidden></span></button>
-      <button data-s="versions" title="Versions">⏱</button>
-      <button data-s="questions" title="Questions for you">?<span class="badge" id="b-questions" hidden></span></button>
+      <button data-s="design" title="Design (your flows, their boxes and inner layers)"><i>◇</i><small>Design</small></button>
+      <button data-s="files" title="Files"><i>▤</i><small>Files</small></button>
+      <button data-s="changes" title="Not built yet"><i>±</i><small>Changes</small><span class="badge" id="b-changes" hidden></span></button>
+      <button data-s="tests" title="Tests: run on demand, or move into the compiler"><i>⚗</i><small>Tests</small><span class="badge" id="b-tests" hidden></span></button>
+      <button data-s="versions" title="Versions"><i>⏱</i><small>Versions</small></button>
+      <button data-s="questions" title="Questions for you"><i>?</i><small>Questions</small><span class="badge" id="b-questions" hidden></span></button>
     </div>
     <div class="side" id="side"></div>
     <div class="gutter" data-g="side"></div>
@@ -331,7 +352,10 @@ function renderChrome(){
   const b = S.build, running = ["running","compiling","checking"].includes(b.status), planning = ["running","waiting_for_agent"].includes(S.plan?.status);
   $("buildbtn").disabled = running; $("planbtn").disabled = running || planning; $("compilebtn").disabled = running;
   $("center").classList.toggle("nopanel", !panelOpen);
-  renderJourney();
+  renderJourney(); if(simple) renderSimpleBar();
+  const ac = $("agentchip"), a = S.agent_status || {};
+  ac.textContent = a.ok===false ? `⚠ ${agentName()} not connected` : `${agentName()}${a.ok ? " ✓" : ""}`;
+  ac.onclick = ()=>openConnect();
   renderStatus();
 }
 function renderStatus(){
@@ -359,7 +383,7 @@ function renderStatus(){
 function renderSide(){
   const el = $("side");
   if(side==="design") el.innerHTML = `<h3><span class="grow">Design</span><a id="newflow" title="Add a flow">＋</a></h3><div class="tree" id="tree">${S.flows.map(f=>treeDesign(f, 0)).join("") || `<div class="empty small">No flows yet.</div>`}</div>
-    <h3>Project</h3><div class="tree">${["code","rules","harness"].map(k=>FILES[k]?`<div class="ti" data-file="${esc(FILES[k])}" style="padding-left:10px"><span class="ic">▤</span><span class="lbl">${esc(FILES[k])}</span><span class="meta">${k==="code"?"code":k==="rules"?"rule definitions":"test world"}</span></div>`:"").join("")}</div>`;
+    <h3>Files</h3><div class="tree">${fileTree()}</div>`;
   else if(side==="files") el.innerHTML = `<h3><span class="grow">Files</span><a id="refreshfiles" title="Refresh">⟳</a></h3><div class="tree">${fileTree()}</div>`;
   else if(side==="changes") el.innerHTML = sideChanges();
   else if(side==="versions") el.innerHTML = sideVersions();
@@ -468,6 +492,7 @@ function renderTabs(){
     el.onauxclick = e => { if(e.button===1) closeTab(+el.dataset.i); }; });
 }
 function renderEditor(){
+  if(simple && S && !S.welcome) return renderSimpleDesign();
   const t = T(), content = $("content"), bar = $("crumbbar"), legend = $("legend");
   $("editrow").classList.toggle("noinsp", !t || !["design","file"].includes(t.kind));
   legend.innerHTML = ""; legend.style.display = "none";
@@ -588,7 +613,9 @@ function designSource(d){
     const df = lens.draft ? diff[id] : null;
     if(df==="added") dash = "7 4"; else if(df==="changed") dash = "2 3"; else if(df==="removed") dash = "3 3";
     const width = s?.inner ? 4 : 2;
-    const css = `fill:${df==="removed"?(P.dark?"#3a2422":"#fbeeee"):fill},stroke:${df==="removed"?"#c0392b":stroke},stroke-width:${width}px,color:${P.text}${dash?`,stroke-dasharray:${dash}`:""}`;
+    const DF = {added:[P.dark?"#1d3a28":"#e6f4ea", P.dark?"#4cc27a":"#1e8449"], changed:[P.dark?"#3d3217":"#fdf3dc", P.dark?"#e9a93b":"#b9770e"], removed:[P.dark?"#3a2422":"#fbeeee", "#c0392b"]};
+    const col = df ? DF[df] : null;
+    const css = `fill:${col?col[0]:fill},stroke:${col?col[1]:stroke},stroke-width:${width}px,color:${P.text}${dash?`,stroke-dasharray:${dash}`:""}`;
     (combos[css] ||= {name:"k"+(n++), ids:[]}).ids.push(id);
   }
   for(const [css, c] of Object.entries(combos)){ lines.push(`    classDef ${c.name} ${css}`); lines.push(`    class ${c.ids.join(",")} ${c.name}`); }
@@ -774,11 +801,10 @@ function welcomeHtml(inProject){
     </div><div>
       <h3>How every project goes</h3>
       <div class="life">
-        <b>1 · Research</b><span>Explore the problem and take notes. Nothing is designed or built yet, and that's fine. <span class="muted">(optional)</span></span>
-        <b>2 · Design</b><span>Work it out with your agent in conversation, or edit it yourself. The design is a Mermaid flow (steps, and rules like "never refunds more than was paid") plus Gherkin scenarios. Change it until it's right.</span>
-        <b>3 · Build</b><span>Espalier writes the code skeleton from the design; your agent fills it in, held to the design (or you do). Each step is one marked function.</span>
-        <b>4 · Compile</b><span>Espalier runs the code and verifies every step against its rules. Same code, same verdict, every time.</span>
-        <b>5 · Version</b><span>Record what compiles. To change anything later, change the design and go round again.</span>
+        <b>1 · Design</b><span>Talk it through with your agent (research, questions, ideas) and it keeps the design up to date. The design is a flow of steps with rules, plus examples (scenarios). You can edit it yourself too.</span>
+        <b>2 · Build</b><span>Espalier writes the code skeleton from the design; your agent fills it in, held to the design.</span>
+        <b>3 · Compile</b><span>Espalier runs the code and verifies it does what the design says. Same code, same verdict, every time.</span>
+        <b>4 · Version</b><span>Save what compiles. To change anything later, go back to Design and round again.</span>
       </div>
       <div class="small muted" style="margin-top:10px">Inside a project, the bar at the top always shows where you are and the one thing to do next.</div>
     </div></div>
@@ -801,13 +827,18 @@ function walk(k){
 function renderJourney(){
   const L = S && !S.welcome && S.lifecycle; const el = $("journey");
   if(!L){ el.innerHTML = ""; return; }
-  const n = L.next, marks = {done:"✓", now:"", later:"", optional:""};
-  el.innerHTML = L.stages.map((st,i)=>`<span class="jstep ${st.state}" title="${esc(st.summary)}"><span class="d">${marks[st.state] || (i+1)}</span>${esc(st.title)}</span>`).join('<span class="jarrow">→</span>')
-    + `<span class="jnext"><span class="why" title="${esc(n.why)}">${esc(n.why)}</span>${n.action==="build"?`<a id="jwatch" title="The agent builds in the terminal; you can talk to it">build with ${esc(agentName())}, watching</a><a id="jself" title="One function per step, ready to fill in">or write it yourself</a>`:""}${["design","talk","describe"].includes(n.stage)||n.action==="talk"?`<a id="jtalk">talk to ${esc(agentName())}</a>`:""}<button class="primary" id="jgo">${esc(n.label)}</button></span>`;
-  $("jgo").onclick = ()=>journeyAction(n);
+  const n = L.next, busy = ["running","compiling","checking"].includes(S.build.status);
+  const tips = {design:"Talk it through with your agent and shape the design (steps, rules, examples). You can also edit the design yourself.",
+    build:"Your agent writes the code, held to the design.", compile:"Check that the code does what the design says.",
+    version:"Save this state so you can come back to it."};
+  const now = n.stage === "done" ? "design" : n.stage;
+  el.innerHTML = L.stages.map((st,i)=>`<button class="jbtn ${st.state==="done"?"done":""} ${st.key===now?"now":""}" data-j="${st.key}" ${busy&&st.key!=="design"?"disabled":""}
+      title="${esc(tips[st.key])} (${esc(st.summary)})"><span class="d">${st.state==="done"?"✓":i+1}</span>${esc(st.title)}</button>`).join('<span class="jarrow">→</span>')
+    + `<span class="jwhy">${esc(n.why)}</span>${n.action==="build"?`<a id="jself" title="One function per step, ready to fill in">write it myself</a>`:""}`;
+  el.querySelectorAll("[data-j]").forEach(b=>b.onclick=()=>{ const k = b.dataset.j;
+    if(k==="design") return openTalk("design", L.next.label==="Continue designing" || !!S.flows.some(f=>f.steps.length));
+    if(k==="build") return startBuild(); if(k==="compile") return compileAll(); if(k==="version") return openApprove(); });
   if($("jself")) $("jself").onclick = ()=>journeyAction({action:"scaffold"});
-  if($("jwatch")) $("jwatch").onclick = ()=>openTalk("build", false);
-  if($("jtalk") && n.action!=="talk") $("jtalk").onclick = ()=>openTalk("design", true); else if($("jtalk")) $("jtalk").remove();
 }
 function journeyAction(n){
   const flow = S.flows[0]?.name;
@@ -860,32 +891,38 @@ async function openTalk(stage, resume){
   const tall = Math.round(window.innerHeight * 0.55);  // a conversation needs room: open the terminal tall
   if(parseInt(getComputedStyle(document.documentElement).getPropertyValue("--panel-h")) < tall)
     document.documentElement.style.setProperty("--panel-h", tall + "px");
-  openTerminal(t.command);
+  openTerminal(`cd ${JSON.stringify(S.root)} && ${t.command}`);
   toast(stage==="build" ? `${agentName()} is building in the terminal below. Talk to it there; it compiles before it stops.`
     : `${agentName()} is in the terminal below. Talk it through; the design on the canvas updates as you agree on things. Press Build when it's ready.`, 12000);
 }
 function startCard(flow){
-  const talked = S.lifecycle?.next?.label === "Continue designing";
-  return `<div style="max-width:640px;margin:48px auto;padding:0 20px;display:grid;gap:16px">
-    <div><div style="font-size:20px;font-weight:600">Design ${esc(flow.replace(/_/g," "))} with ${esc(agentName())}</div>
-      <div class="muted" style="margin-top:6px;line-height:1.5">Talk it through, the way you'd work with a colleague: research, ask questions, try ideas.
-        The agent keeps this design up to date as you agree on things, so you'll see the steps and their rules appear here.
-        When it looks right, press Build.</div></div>
-    <div class="row" style="gap:10px"><button class="primary" id="starttalk">${talked ? "Continue the design conversation" : `Start designing with ${esc(agentName())}`}</button>
-      ${talked ? `<a id="startnew">start a new conversation</a>` : ""}
-      ${S.agent_status?.ok===false ? `<span class="small muted">needs an agent: <a id="startconnect">connect one</a></span>` : ""}</div>
-    <div style="border-top:1px solid var(--line);padding-top:14px"><div class="small" style="margin-bottom:6px"><b>Or add the steps yourself</b>, one at a time, in order:</div>
-      <div class="row"><input id="startstep" class="grow" placeholder="First step, e.g. Read the name"><button id="startadd">Add step</button></div></div>
+  const talked = S.flows.some(f=>f.steps.length) || S.lifecycle?.next?.label === "Continue designing";
+  return `<div style="max-width:560px;margin:56px auto;padding:0 20px;display:grid;gap:16px">
+    <div id="existingcode"></div>
+    <div><div style="font-size:20px;font-weight:600">${esc(flow.replace(/_/g," "))}</div>
+      <div class="muted" style="margin-top:6px;line-height:1.5">Talk it through with ${esc(agentName())}. The design appears here as you agree on things.</div></div>
+    <div class="row" style="gap:12px"><button class="primary" id="starttalk">Talk to ${esc(agentName())}</button>
+      <a id="startself" class="small">or add steps yourself</a></div>
+    <div id="selfadd" style="display:none"><div class="row"><input id="startstep" class="grow" placeholder="First step, e.g. Read the name"><button id="startadd">Add</button></div></div>
   </div>`;
 }
 function wireStartCard(el, flow){
-  el.querySelector("#startconnect")?.addEventListener("click", ()=>openConnect());
-  const talked = S.lifecycle?.next?.label === "Continue designing";
+  const talked = S.flows.some(f=>f.steps.length) || S.lifecycle?.next?.label === "Continue designing";
   el.querySelector("#starttalk").onclick = ()=>openTalk("design", talked);
-  el.querySelector("#startnew")?.addEventListener("click", ()=>openTalk("design", false));
+  el.querySelector("#startself").onclick = ()=>{ el.querySelector("#selfadd").style.display = ""; el.querySelector("#startstep").focus(); };
   el.querySelector("#startadd").onclick = ()=>{ const l = el.querySelector("#startstep").value.trim(); if(!l) return;
-    act(()=>api(`/api/flow/${flow}/edit`, {op:"add_step", label:l, after:"", decision:false}), "Step added. Add the next one in the panel on the right (“after” the last step)."); };
+    act(()=>api(`/api/flow/${flow}/edit`, {op:"add_step", label:l, after:"", decision:false}), "Step added. Add the next one in the panel on the right."); };
   el.querySelector("#startstep").addEventListener("keydown", e=>{ if(e.key==="Enter") el.querySelector("#startadd").click(); });
+  // a project that already has code: offer to draw its design from the code, right here
+  api("/api/import-preview", {path: S.root}).then(r=>{
+    const P = r.plan; if(!P.entry || !P.markers.length || !el.isConnected) return;
+    const fns = new Set(P.markers.map(m=>m.function)).size, files = new Set(P.markers.map(m=>m.file)).size;
+    el.querySelector("#existingcode").innerHTML = `<div class="agentcard"><div><b>This project already has code</b> <span class="small muted">· ${fns} function${fns===1?"":"s"} in ${files} file${files===1?"":"s"}</span></div>
+      <div class="small muted">Espalier can read it and draw the design from it. Your code isn't changed beyond a one-line marker above each function.</div>
+      <div class="row"><button class="primary" id="drawfromcode">Draw the design from this code</button></div></div>`;
+    el.querySelector("#drawfromcode").onclick = ()=>{ dlg = {mode:"import", note:"", path:S.root, listing:{path:S.root, project:false, code:true, folders:[]}, preview:r, fromProject:true};
+      $("dlgtitle").textContent = "Draw the design from this code"; $("dlg").classList.add("on"); renderImportPreview(); };
+  }).catch(()=>{});
 }
 function openApprove(){
   $("dlgtitle").textContent = "Record a version";
@@ -935,7 +972,7 @@ async function openConnect(note){
   $("dlgbody").querySelectorAll("[data-forget-key]").forEach(a=>a.onclick=async()=>{ await api("/api/connect", {provider:a.dataset.forgetKey, forget:true}); openConnect(); });
 }
 // ---- the terminal: your shell, in the project folder ----------------------------------------
-let term = null, termFit = null, termId = null, termSince = 0, termEl = null, termSize = "";
+let term = null, termFit = null, termId = null, termSince = 0, termEl = null, termSize = "", termRoot = null;
 function termHost(){ if(!termEl){ termEl = document.createElement("div"); termEl.id = "termhost"; } return termEl; }
 function openTerminal(command){
   if(S?.welcome){  // no project open: the bottom panel is hidden, so the terminal opens in a dialog
@@ -945,7 +982,7 @@ function openTerminal(command){
   } else showPanel("terminal");
   ensureTerminal(command);
 }
-async function ensureTerminal(command){
+async function ensureTerminal(command, quiet){
   if(!window.Terminal){ termHost().innerHTML = `<div class="empty small">The terminal needs xterm.js from cdn.jsdelivr.net, which didn't load (offline?). Use your own terminal${command?`: <code>${esc(command)}</code>`:""}.</div>`; return; }
   if(!term){
     const dark = getComputedStyle(document.documentElement).getPropertyValue("--bg").trim();
@@ -956,11 +993,14 @@ async function ensureTerminal(command){
     new ResizeObserver(()=>fitTerminal()).observe(termHost());
   }
   fitTerminal();
+  const root = S?.root || null;
+  if(termId && termRoot !== root){  // another project is open now: this shell is still in the old folder
+    api("/api/term/stop", {id: termId}).catch(()=>{}); termId = null; term.reset(); }
   if(!termId){
     const r = await api("/api/term/start", {cols: term.cols, rows: term.rows, command: command || null});
-    termId = r.id; termSince = 0; pollTerminal(termId);
+    termId = r.id; termRoot = root; termSince = 0; pollTerminal(termId);
   } else if(command){ api("/api/term/write", {id:termId, data: command + "\r"}); }
-  term.focus();
+  if(!quiet) term.focus();
 }
 function fitTerminal(){ if(!term || !termHost().isConnected) return; try{ termFit.fit(); }catch{ return; }
   const size = term.cols + "x" + term.rows; if(termId && size!==termSize){ termSize = size; api("/api/term/resize", {id:termId, cols:term.cols, rows:term.rows}).catch(()=>{}); } }
@@ -970,8 +1010,105 @@ async function pollTerminal(id){
     catch{ await new Promise(ok=>setTimeout(ok, 1000)); continue; }
     if(r.data){ const bytes = Uint8Array.from(atob(r.data), c=>c.charCodeAt(0)); term.write(bytes); }
     if(r.next!==undefined) termSince = r.next;
+    if(r.fg!==undefined) termFg = r.fg;
     if(r.alive===false){ term.write("\r\n[the shell ended: open the Terminal tab again for a new one]\r\n"); termId = null; break; }
     if(!r.data) await new Promise(ok=>setTimeout(ok, 30));
+  }
+}
+// ---- the simple screen: the design on top, your agent below, one Build button -----------------
+let simple = store.get("simple", true), simpleView = store.get("simpleView", "changes"), termFg = "", termStarting = false;
+document.body.classList.toggle("simple", simple);
+const flowD = ()=> (S && S.flows[0]) || null;
+function stepsOfText(text){ const ids = new Set(); for(const line of (text||"").split("\n")){ if(line.trim().startsWith("%%")) continue;
+  for(const m of line.matchAll(/(?:^|[\s>&-])([A-Za-z_]\w*)\s*[\[\{\(]/g)) ids.add(m[1]); }
+  return [...ids].map(id=>({id, decisions:[], origin:"stated", inner:null})); }
+function simpleState(){
+  const d = flowD(); if(!d) return {text:"", btn:"Build", off:true};
+  const n = (d.changes||[]).length, last = S.versions && S.versions[0], b = S.build.status;
+  const compiled = !!d.check?.passed;
+  if(!d.steps.length && !d.built) return {text:"Nothing designed yet", btn:"Build", off:true};
+  if(["running","compiling","checking"].includes(b)) return {text:"Building…", btn:"Building…", off:true};
+  if(b==="waiting_for_agent") return {text:"The agent is building", btn:"Building…", off:true};
+  if(b==="ready") return {text:"Compiles ✓ ready to save", btn:"Save version", act:"save"};
+  if(!d.built) return {text:`Draft: ${d.steps.length} steps, not built yet`, btn:"Build", act:"build"};
+  if(n) return {text:`${n} change${n>1?"s":""} since v${last?.number ?? "?"}`, btn:`Build ${n} change${n>1?"s":""}`, act:"build"};
+  return {text:`Built v${last?.number ?? "?"}${compiled?" · compiles ✓":" · not compiled yet"}`, btn:"Built", off:true};
+}
+function renderSimpleBar(){
+  const d = flowD(), el = $("simplebar"); if(!d){ el.innerHTML = ""; return; }
+  const st = simpleState(), view = d.built ? simpleView : "draft", last = S.versions && S.versions[0];
+  el.innerHTML = `<span class="vsw" title="What to show: the changes since the last build, the draft as it will be built, or the built design">${[["changes","Changes"],["draft","Draft"],["built",`Built${last?" v"+last.number:""}`]].map(([k,l])=>
+      `<button data-v="${k}" class="${view===k?"on":""}" ${(k!=="draft"&&!d.built)?"disabled":""}>${l}</button>`).join("")}</span>
+    <span class="st" title="${esc(st.text)}">${esc(st.text)}</span>
+    <button class="primary" id="simplego" ${st.off?"disabled":""}>${esc(st.btn)}</button>`;
+  el.querySelectorAll("[data-v]").forEach(b=>b.onclick=()=>{ simpleView = b.dataset.v; store.set("simpleView", simpleView); renderSimpleBar(); renderSimpleDesign(); });
+  $("simplego").onclick = ()=>{ if(st.act==="build") simpleBuild(); else if(st.act==="save") openApprove(); };
+}
+function simpleSource(d, view){
+  const saved = lens; let src;
+  try{
+    if(view==="built"){ const dd = {...d, text:d.built_text||"", steps: stepsOfText(d.built_text)}; lens = {check:true, origin:false, draft:false}; src = designSource(dd); }
+    else if(view==="draft"){ lens = {check:false, origin:false, draft:false}; src = designSource(d); }
+    else { lens = {check:false, origin:false, draft:true}; src = designSource(d); }
+  } finally { lens = saved; }
+  return src;
+}
+function offerExistingCode(host){
+  api("/api/import-preview", {path: S.root}).then(r=>{
+    const P = r.plan; if(!P.entry || !P.markers.length || !host.isConnected) return;
+    const fns = new Set(P.markers.map(m=>m.function)).size, files = new Set(P.markers.map(m=>m.file)).size;
+    host.innerHTML = `<div class="agentcard"><div><b>This project already has code</b> <span class="small muted">· ${fns} function${fns===1?"":"s"} in ${files} file${files===1?"":"s"}</span></div>
+      <div class="small muted">Espalier can read it and draw the design from it. Your code isn't changed beyond a one-line marker above each function.</div>
+      <div class="row"><button class="primary" id="drawfromcode">Draw the design from this code</button></div></div>`;
+    host.querySelector("#drawfromcode").onclick = ()=>{ dlg = {mode:"import", note:"", path:S.root, listing:{path:S.root, project:false, code:true, folders:[]}, preview:r, fromProject:true};
+      $("dlgtitle").textContent = "Draw the design from this code"; $("dlg").classList.add("on"); renderImportPreview(); };
+  }).catch(()=>{});
+}
+let simpleSeq = 0;
+function renderSimpleDesign(){
+  const d = flowD(), content = $("content"); $("editrow").classList.add("noinsp");
+  if(!d){ content.innerHTML = `<div class="empty">This project has no design file yet.</div>`; return; }
+  if(d.error){ content.innerHTML = `<div class="empty">This design has an error:<br><code>${esc(d.error)}</code><br>Ask your agent to fix it, or open the file.</div>`; return; }
+  if(!d.steps.length && !d.built){
+    content.innerHTML = `<div class="emptyd"><div id="existingcode"></div><h2>Nothing designed yet</h2>
+      <div class="muted" style="line-height:1.55">Start talking to ${esc(agentName())} below: what you want to build, what to look into first. As you agree on things it writes them here, and you can edit them too.</div></div>`;
+    offerExistingCode(content.querySelector("#existingcode")); return; }
+  const view = d.built ? simpleView : "draft", seq = ++simpleSeq;
+  const title = {changes:`Draft compared with the built design`, draft:`The draft: what the next build will make`, built:`The built design: what the code was generated from`}[view];
+  content.innerHTML = `<div class="simpletitle">${esc(title)}</div><div class="canvas" id="canvas"></div>${view==="changes"?`<div class="chg" id="chg"></div>`:""}`;
+  if(view==="changes"){ const chg = content.querySelector("#chg"); const items = d.changes || [];
+    chg.innerHTML = items.length ? items.map(c=>{ const k = /^(add|new)/i.test(c) ? "a" : /^(remove|delete)/i.test(c) ? "r" : "c";
+      return `<div class="row"><b class="${k}">${k==="a"?"Added":k==="r"?"Removed":"Changed"}</b><span>${esc(c.replace(/^(add|remove|change|rename|new|delete)\w*:?\s*/i, ""))}</span></div>`; }).join("") : `<div class="muted">No changes: the draft is the built design.</div>`; }
+  mermaid.render("sm"+seq, simpleSource(d, view)).then(({svg})=>{ if(seq!==simpleSeq) return; const c = content.querySelector("#canvas"); if(c) c.innerHTML = svg; })
+    .catch(e=>{ const c = content.querySelector("#canvas"); if(c) c.innerHTML = `<div class="empty">Could not draw: ${esc(e.message||e)}</div>`; });
+}
+async function startAgentTerminal(restart){
+  if(termStarting || !S || S.welcome) return; termStarting = true;
+  try{
+    if(restart && termId){ await api("/api/term/stop", {id: termId}).catch(()=>{}); termId = null; term?.reset(); }
+    const talked = store.get("talked:"+S.root, false);
+    const t = await api("/api/talk", {stage:"design", resume: talked});
+    store.set("talked:"+S.root, true);
+    await ensureTerminal(t.command ? `cd ${JSON.stringify(S.root)} && ${t.command}` : null, true);
+  } catch(e){ toast(e.message, 8000); } finally { termStarting = false; }
+}
+function simplePanel(){
+  $("ptabs").innerHTML = `<span class="ptab on">${esc(agentName())}</span><span class="grow" style="flex:1"></span><button class="ghost" id="agentrestart" title="Start the agent over (a new conversation)">Restart</button>`;
+  $("agentrestart").onclick = ()=>startAgentTerminal(true);
+  const body = $("pbody"); if(!termHost().isConnected || termHost().parentElement!==body){ body.innerHTML = ""; body.appendChild(termHost()); }
+  if(!termId || termRoot !== S.root) startAgentTerminal(termRoot !== null && termRoot !== S.root); else fitTerminal();
+}
+const BUILD_MESSAGE = "Build it now from the draft design. Espalier has written the code skeleton: fill in the function bodies, keep every @node marker as it is, and follow .espalier/build/brief.md. Compile with the espalier tools until it compiles.";
+async function simpleBuild(){
+  const d = flowD(); if(!d || !d.steps.length) return toast("Nothing to build yet: talk it through first.");
+  try{ await api("/api/build", {mode:"handoff"}); }catch(e){ return toast(e.message, 9000); }
+  lastState = ""; await load(true);
+  if(termId && termFg){  // an agent is running in the terminal: tell it to build
+    await api("/api/term/write", {id:termId, data:BUILD_MESSAGE}); await new Promise(r=>setTimeout(r, 350)); await api("/api/term/write", {id:termId, data:"\r"});
+  } else {
+    const t = await api("/api/talk", {stage:"build"});
+    await ensureTerminal(t.command ? `cd ${JSON.stringify(S.root)} && ${t.command}` : null, true);
+    if(!t.command) toast("Give your agent .espalier/build/brief.md. Espalier compiles when it finishes.", 10000);
   }
 }
 function closeProject(){ projectAction("close", {}); }
@@ -1060,8 +1197,8 @@ function renderImportPreview(){
     <details style="margin-top:8px"><summary class="small">Show exactly what it will write</summary><div class="preview">${esc(dlg.preview.preview)}</div></details>
     ${P.todo.length?`<div class="dlgmsg" style="margin-top:8px"><b>Left for you afterwards</b> (it compiles without them):<br>${P.todo.map(esc).join("<br>")}</div>`:""}
     <div id="dlgerr"></div>` : `<div class="dlgmsg bad">${esc(P.notes.join(" ") || "Nothing to import here.")}</div><div id="dlgerr"></div>`;
-  $("dlgfoot").innerHTML = `<button id="dlgback">← Back</button><span class="grow"></span><button id="dlgcancel">Cancel</button><button class="primary" id="dlgok" ${P.entry?"":"disabled"}>Import ${esc(L.path.split("/").pop())}</button>`;
-  $("dlgback").onclick = ()=>{ dlg.preview = null; renderDialog(); };
+  $("dlgfoot").innerHTML = `${dlg.fromProject?"":`<button id="dlgback">← Back</button>`}<span class="grow"></span><button id="dlgcancel">Cancel</button><button class="primary" id="dlgok" ${P.entry?"":"disabled"}>Import ${esc(L.path.split("/").pop())}</button>`;
+  if($("dlgback")) $("dlgback").onclick = ()=>{ dlg.preview = null; renderDialog(); };
   $("dlgcancel").onclick = closeDialog;
   if($("impentry")) $("impentry").onchange = async e=>{ dlg.preview = await api("/api/import-preview", {path: L.path, entry: e.target.value}); renderImportPreview(); };
   $("dlgok").onclick = ()=>{ $("dlgok").disabled = true; $("dlgerr").innerHTML = `<div class="dlgmsg">Importing: running your tests, adding markers, running them again…</div>`;
@@ -1070,11 +1207,12 @@ function renderImportPreview(){
 function keepNewFields(){ if($("dlgname")){ dlg.name = $("dlgname").value; } if($("dlgdesc")){ dlg.describe = $("dlgdesc").value; } }
 function renderProjMenu(){
   const m = $("projmenu");
-  m.innerHTML = `<div data-m="welcome">🌿 Welcome</div><hr><div data-m="connect">🔌 Connect an agent…</div><div data-m="terminal">⌨︎ Terminal</div><hr><div data-m="new">✏️ New project…</div><div data-m="import">⤵︎ Bring in existing code…</div><div data-m="open">📂 Open a project…</div>
+  m.innerHTML = `${S.welcome?"":`<div data-m="${simple?"classic":"simple"}">${simple?"▦ Show all panels (files, versions, tests…)":"▢ Back to the simple screen"}</div><hr>`}<div data-m="welcome">🌿 Welcome</div><hr><div data-m="connect">🔌 Connect an agent…</div><div data-m="terminal">⌨︎ Terminal</div><hr><div data-m="new">✏️ New project…</div><div data-m="import">⤵︎ Bring in existing code…</div><div data-m="open">📂 Open a project…</div>
     ${(S.recent||[]).filter(r=>r.path!==S.root).slice(0,5).map(r=>`<div data-r="${esc(r.path)}" title="${esc(r.path)}">↻ ${esc(r.name)}</div>`).join("")}
     ${S.welcome?"":`<hr><div data-m="close">✕ Close project</div>`}`;
   m.querySelectorAll("[data-m]").forEach(d=>d.onclick=()=>{ m.classList.remove("on"); const k = d.dataset.m;
     if(k==="welcome"){ if(!S.welcome) openTab({kind:"welcome", name:"welcome"}); } else if(k==="close") closeProject();
+    else if(k==="classic"||k==="simple"){ simple = k==="simple"; store.set("simple", simple); document.body.classList.toggle("simple", simple); lastState=""; load(true); }
     else if(k==="connect") openConnect(); else if(k==="terminal") openTerminal(); else openDialog(k); });
   m.querySelectorAll("[data-r]").forEach(d=>d.onclick=()=>{ m.classList.remove("on"); projectAction("open", {path:d.dataset.r}); });
 }
@@ -1204,8 +1342,7 @@ function renderInspector(){
     $("askin").addEventListener("keydown", e=>{ if(e.key==="Enter") $("askgo").click(); });
   };
   if(!selected && !d.steps.length){
-    box.innerHTML = `<h2>Start</h2><div class="sec small">This design has no steps yet. Describe what it should do in the box in the middle, or add the first step there yourself.</div>
-      <div class="sec small muted">Once it has steps you'll see them here: click a step to give it rules (“never returns an empty greeting”) or change it.</div>`;
+    box.innerHTML = "";
     return;
   }
   if(!selected){
@@ -1318,6 +1455,7 @@ function problems(){
 }
 function showPanel(tab){ ptab = tab; panelOpen = true; store.set("ptab", ptab); store.set("panelOpen", true); renderChrome(); renderPanel(); }
 function renderPanel(){
+  if(simple && S && !S.welcome){ $("center").classList.remove("nopanel"); return simplePanel(); }
   const probs = problems(), b = S.build, qs = (S.questions||[]).length;
   const sess = {running:"⟳", checking:"⟳", waiting_for_agent:"⏸", ready:"✓", failed:"✗", error:"✗"}[b.status] || "";
   $("ptabs").innerHTML = [["problems",`Problems<span class="c">${probs.filter(p=>p.sev!=="info").length}</span>`],["questions",`Questions${qs?`<span class="c">${qs}</span>`:""}`],["session",`Session ${sess}`],["log","Output"],["terminal","Terminal"]]

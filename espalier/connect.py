@@ -13,6 +13,7 @@ import argparse
 import contextlib
 import io
 import json
+import os
 import shlex
 import sys
 import tempfile
@@ -98,6 +99,15 @@ def run_stop_check(stage: str, root: Path) -> int:
         problems = project.design_format_problems()
     elif stage == "verify":
         problems = project.verify_gaps()  # whether the checks are complete, never how the code behaves under them
+    elif stage == "build" and project.build_state().status in ("running", "waiting_for_agent", "failed"):
+        # the agent says it's done: compile it as the build, so a pass is recorded and a failure goes back to the agent
+        state = project.finish_build()
+        if state.status == "ready":
+            problems = []
+        else:
+            report = project.state / "build" / "problems.md"
+            problems = [report.read_text() if report.exists() else state.message]
+    else:
         summary = ProjectBackend(project).check(None)
         problems = [] if summary["passed"] else summary["problems"]
     if not problems:
@@ -176,7 +186,7 @@ def _resolve_stage(stage: str, project: Project) -> str:
         return "plan"
     if project.build_state().status in ("running", "waiting_for_agent", "failed"):
         return "build"
-    return "idle"
+    return "design" if os.environ.get("ESP_DEFAULT_STAGE") == "design" else "idle"
 
 
 def main(argv: list[str]) -> int:

@@ -631,8 +631,10 @@ class Project:
         if stage == "build":
             if not any(self.draft(f).labels for f in self.flows()):
                 raise WorkspaceError("there's nothing to build yet: the design has no steps")
-            self.scaffold()  # the skeleton comes from the design, not from the agent
-            self.write_brief(None)
+            if self.build_state().status not in ("running", "waiting_for_agent"):
+                self.start_build("handoff")  # scaffold, brief, and the build state the agent's hooks read
+            else:
+                self.write_brief(None)
         flows = self.flows()
         prompt = (_DESIGN_TALK if stage == "design" else _BUILD_TALK).format(
             root=self.root, flows=", ".join(f"{designs}/{f}.mmd" for f in flows) or f"{designs}/main.mmd",
@@ -646,19 +648,21 @@ class Project:
             esp = f"{shlex.quote(python)} -m espalier"
             hooks: dict[str, Any] = {"PreToolUse": [{"matcher": "Write|Edit|MultiEdit|NotebookEdit",
                                                      "hooks": [{"type": "command", "command":
-                                                                f"{esp} guard --stage {stage} --root {shlex.quote(str(self.root))} --designs {designs}"}]}]}
+                                                                f"{esp} guard --stage auto --root {shlex.quote(str(self.root))} --designs {designs}"}]}]}
             hooks["Stop"] = [{"hooks": [{"type": "command",  # build: it must compile; design: it must parse
-                                          "command": f"{esp} stop-compile --stage {stage} --root {shlex.quote(str(self.root))}"}]}]
+                                          "command": f"{esp} stop-compile --stage auto --root {shlex.quote(str(self.root))}"}]}]
             (chat / f"{stage}-settings.json").write_text(json.dumps({"hooks": hooks}, indent=2))
             (chat / "mcp.json").write_text(json.dumps({"mcpServers": {"espalier": {
                 "command": python, "args": ["-m", "espalier", "mcp", "--root", str(self.root)]}}}, indent=2))
-            base = (f"claude --settings {rel(chat / f'{stage}-settings.json')} --mcp-config {rel(chat / 'mcp.json')} "
+            base = (f"ESP_DEFAULT_STAGE=design claude --settings {rel(chat / f'{stage}-settings.json')} --mcp-config {rel(chat / 'mcp.json')} "
                     f"--append-system-prompt \"$(cat {rel(chat / f'{stage}-prompt.md')})\"")
             opener = "Let's design this together. Start by telling me what you know so far and asking what you need." \
                 if stage == "design" else f"Build the design now: follow {self.state.name}/build/brief.md, and compile until it compiles."
-            command = f"{base} --continue" if resume else f"{base} {shlex.quote(opener)}"
+            fresh = f"{base} {shlex.quote(opener)}"
+            command = f"{base} --continue || {fresh}" if resume else fresh  # nothing to continue: start fresh
         elif agent == "codex":
-            command = "codex resume --last" if resume else f"codex --sandbox workspace-write \"$(cat {rel(chat / f'{stage}-prompt.md')})\""
+            fresh = f"codex --sandbox workspace-write \"$(cat {rel(chat / f'{stage}-prompt.md')})\""
+            command = f"codex resume --last || {fresh}" if resume else fresh
         else:
             command = ""
         return {"stage": stage, "agent": agent, "command": command, "prompt": prompt,
@@ -753,8 +757,6 @@ class Project:
             return {"key": key, "title": title, "state": state, "summary": summary}
 
         stages = [
-            stage("research", "Research", "done" if has_notes else "optional",
-                  f"notes in {notes.relative_to(self.root)}/" if has_notes else "optional: explore and take notes first"),
             stage("design", "Design", "done" if steps and not questions else "now" if not steps or questions else "later",
                   f"{steps} step(s) in {len(drafts)} flow(s)" + (f", {questions} question(s) for you" if questions else "")
                   if steps else "describe what it should do, or draw it"),
@@ -2256,12 +2258,13 @@ Your job in this conversation:
 - Tests are part of the design: write them as BDD scenarios in design/<flow>.feature (Gherkin):
   `Feature: <flow>`, then `Scenario: <what>` with `Given ... / When ... / Then ...` lines in plain words.
   Built-in checks you can use in Then lines: "<box>" ran, "<box>" did not run, "<box>" takes "<arrow>",
-  it succeeds, it fails with "<message>". Never write Python tests: the compiler runs these scenarios.
+  it succeeds, it fails with "<message>". The compiler runs these scenarios; Python tests don't count as evidence.
 - Choices the user didn't make go in as decisions: `%% decision <step>: <topic> = <choice> (filled|assumed|open)`.
   Only the user states things; ask when it changes behavior.
 - Keep research findings in {notes}/ (markdown), so they outlast this conversation.
-- Don't write the project's code ({code}/) or its checks yet: that happens when the user presses Build. A hook will
-  stop you if you try. You can run `esp compile` or the espalier tools to see how the design reads.
+- Work freely: research, run things, prototype in a scratch folder, whatever helps. The real code ({code}/) is written
+  at build time, against the finished design: Espalier writes the code skeleton from the design then, and you fill it
+  in. So while designing, put what you learn into the design and notes, not into {code}/.
 - When the design looks complete and the user agrees, say so and tell them to press Build in the studio
   (or run `esp build`).
 """
@@ -2278,9 +2281,9 @@ Espalier has already written the code skeleton from the design ({code}/): every 
 marker, every decision's choose(...) call, and each step's rules in its docstring. Fill in the bodies. Don't add,
 remove or rename @node markers or choose(...) calls; helper functions are fine, but each step's work happens in
 its marked function. The compiler checks every marker against the design.
-Tests are the design's scenarios, not Python tests: write step definitions for them in checks/steps.py so they run
-on every compile; don't write test_*.py files (a hook stops you). Talk to the user about anything the design
-doesn't settle. Don't change the user's top-level design.
+Tests are the design's scenarios: write step definitions for them in checks/steps.py so they run on every compile
+(Python tests don't count as evidence). Talk to the user about anything the design doesn't settle. Don't change the
+design itself while building: if it's wrong, say so and the user changes it.
 Compile with the espalier tools or `esp compile` and fix what it reports; a hook compiles before you stop.
 When it compiles, tell the user to record a version (Record a version in the studio, or `esp approve`).
 """

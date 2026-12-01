@@ -252,21 +252,6 @@ def research_fence(ctx):
     return None if ctx.output.allow else f"research mode denied a note: {rel}: {ctx.output.reason}"
 
 
-@rule("guard", "while building or designing, Python test files are not written: tests are scenarios in the design")
-def no_python_tests(ctx):
-    if _stage(ctx) not in ("build", "design"):
-        return NOT_APPLICABLE
-    rel, inside = _written(ctx)
-    if rel is None or not inside:
-        return NOT_APPLICABLE
-    name = os.path.basename(rel)
-    is_test = name.endswith(".py") and (name.startswith("test_") or name.endswith("_test.py") or name == "conftest.py"
-                                        or rel.startswith("tests" + os.sep) or (os.sep + "tests" + os.sep) in (os.sep + rel))
-    if not is_test:
-        return NOT_APPLICABLE
-    return None if not ctx.output.allow else f"a Python test was written: {rel}"
-
-
 @rule("guard", "while building with isolation on, the checks cannot be changed")
 def build_isolation(ctx):
     if _stage(ctx) != "build" or not _config(ctx).get("isolate_checks"):
@@ -277,7 +262,7 @@ def build_isolation(ctx):
     return None if not ctx.output.allow else f"the builder was allowed to change a check: {rel}"
 
 
-@rule("guard", "while designing in conversation, everything is allowed except writing the project's code, checks or Python tests, writing outside the project, and writing Espalier's own state")
+@rule("guard", "while designing in conversation, the agent works freely: only writing outside the project and Espalier's own state is denied")
 def design_fence(ctx):
     if _stage(ctx) != "design":
         return NOT_APPLICABLE
@@ -285,12 +270,7 @@ def design_fence(ctx):
     rel, inside = _written(ctx)
     if tool in READS or tool == "Bash" or rel is None:
         return None if ctx.output.allow else f"designing denied {tool}: {ctx.output.reason}"
-    code = str(_config(ctx).get("code", "src")).strip("/")
-    name = os.path.basename(rel)
-    py_test = name.endswith(".py") and (name.startswith("test_") or name.endswith("_test.py") or name == "conftest.py"
-                                        or rel.startswith("tests" + os.sep) or (os.sep + "tests" + os.sep) in (os.sep + rel))
-    fenced = not inside or rel.split(os.sep)[0] == ".espalier" or rel == code or rel.startswith(code + os.sep) \
-        or _is_check(rel, ctx) or py_test
+    fenced = not inside or rel.split(os.sep)[0] == ".espalier"
     if fenced:
         return None if not ctx.output.allow else f"designing allowed a write to {rel}"
     return None if ctx.output.allow else f"designing denied {rel}: {ctx.output.reason}"

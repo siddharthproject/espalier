@@ -92,6 +92,20 @@ def read(tid: str, since: int, wait: float = 0.8) -> dict:
         return {"data": data, "next": term.end, "alive": term.alive, "skipped": begin > since}
 
 
+def foreground(tid: str) -> str:
+    """The command running in the terminal's foreground ("claude", "node", …), or "" when it's the shell's prompt."""
+    import subprocess
+    term = _get(tid)
+    try:
+        group = os.tcgetpgrp(term.fd)
+    except OSError:
+        return ""
+    if group == term.pid:
+        return ""
+    done = subprocess.run(["ps", "-o", "comm=", "-p", str(group)], capture_output=True, text=True)
+    return os.path.basename(done.stdout.strip())
+
+
 def write(tid: str, data: str) -> None:
     term = _get(tid)
     if term.alive:

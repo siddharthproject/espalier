@@ -85,7 +85,7 @@ You're not in an Espalier project. Start one:
   esp studio
         the same, in the browser
 
-Every project goes: Research → Design → Build → Compile → Version. In a project, `esp` tells you the next step."""
+Every project goes: Design → Build → Compile → Version. In a project, `esp` tells you the next step."""
 
 
 def _print_next(project: Project) -> int:

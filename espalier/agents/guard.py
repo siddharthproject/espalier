@@ -8,6 +8,7 @@ project's plan and build state, so a hook installed once (`esp setup`) follows w
 from __future__ import annotations
 
 import json
+import os
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -73,6 +74,9 @@ def read_event(payload: dict, stage: str, root: str) -> Event:
             if state_file.exists() and json.loads(state_file.read_text()).get("status") in busy:
                 stage = kind
                 break
+    if stage == "idle":  # a design conversation sets this: with nothing else running, the agent is designing
+        default = os.environ.get("ESP_DEFAULT_STAGE", "")
+        stage = default if default in ("design",) else "idle"
     config: dict = {}
     for name in CONFIG_FILES:
         if (Path(root) / name).is_file():
@@ -132,13 +136,7 @@ def _judge(event: Event, where: Target, designs: str) -> tuple[bool, str]:
             return False, "it is outside the project"
         if where.path == STATE_DIR or where.path.startswith(STATE_DIR + "/"):
             return False, "that is Espalier's own state (receipts, versions, briefs)"
-        if _is_python_test(where.path):
-            return False, ("tests are part of the design here: write them as scenarios (Given/When/Then) in "
-                           f"{designs}/<flow>.feature, not as Python tests")
-        if _under(where.path, event.code) or _is_check(where.path, event):
-            return False, ("we're still designing: the project's code and checks are written when the user presses "
-                           "Build (notes, research and prototypes anywhere else in the project are fine)")
-        return True, ""
+        return True, ""  # research, prototypes, notes and edits to the draft design are all the agent's to do
     if event.stage == "idle":
         if not event.research or event.tool in READ_TOOLS or event.tool == "Bash" or where.path is None or not where.inside:
             return True, ""
@@ -167,9 +165,6 @@ def _judge(event: Event, where: Target, designs: str) -> tuple[bool, str]:
     in_designs = where.path.startswith(designs + "/")
     if event.stage == "plan" and not in_designs:
         return False, "planning writes only designs (inner layers and decisions), no code"
-    if event.stage == "build" and _is_python_test(where.path):
-        return False, ("tests are scenarios in the design (" + designs + "/<flow>.feature), not Python tests; "
-                       "if a behavior needs a test, say which scenario the design should get")
     if event.stage == "build" and in_designs and "/" not in where.path[len(designs) + 1:]:
         return False, "that is the user's own design layer; only they change it"
     if event.stage == "verify" and not _is_check(where.path, event):

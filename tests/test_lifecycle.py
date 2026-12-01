@@ -108,4 +108,32 @@ def test_building_starts_from_the_skeleton_espalier_writes(tmp_path):
     assert '@node("bill.add_tip")' in code and '@node("bill.split")' in code   # written before any agent runs
     assert "--settings" in talk["command"] and "Fill in the bodies" in talk["prompt"]
     settings = json.loads((tmp_path / ".espalier" / "chat" / "build-settings.json").read_text())
-    assert "--stage build" in settings["hooks"]["PreToolUse"][0]["hooks"][0]["command"]
+    assert "--stage auto" in settings["hooks"]["PreToolUse"][0]["hooks"][0]["command"]   # the stage is read from the project
+    assert p.build_state().status == "waiting_for_agent"                                 # ...and a build conversation starts the build
+
+
+def test_when_the_agent_stops_during_a_build_the_project_is_compiled_as_the_build(tmp_path, monkeypatch):
+    """The Stop hook: a pass records the build as ready; a failure goes back to the agent, not silently ignored."""
+    import io
+    import sys
+    from espalier import connect
+    p = _new(tmp_path)
+    p.save_draft("bill", "%% flow: bill\nflowchart LR\n    add_tip[Add tip]\n")
+    p.start_build("handoff")
+    monkeypatch.setattr(sys, "stdin", io.StringIO(json.dumps({"session_id": "t"})))
+    assert connect.run_stop_check("build", tmp_path) == 2          # no code yet: the agent is sent back to work
+    assert p.build_state().status == "failed"
+
+
+def test_a_design_conversation_defaults_the_stage_to_design_unless_a_build_is_running(tmp_path, monkeypatch):
+    p = _new(tmp_path)
+    monkeypatch.setenv("ESP_DEFAULT_STAGE", "design")
+    from espalier.agents.guard import guard
+    free = guard({"tool_name": "Write", "tool_input": {"file_path": "src/app.py", "content": "x"}}, stage="auto", root=str(tmp_path))
+    assert free.allow and free.stage == "design"          # designing is free: prototypes, code, whatever helps
+    state = guard({"tool_name": "Write", "tool_input": {"file_path": ".espalier/build/state.json", "content": "x"}}, stage="auto", root=str(tmp_path))
+    assert not state.allow                                   # Espalier's own state is the one thing it can't touch
+    p.save_draft("bill", "%% flow: bill\nflowchart LR\n    a[A]\n")
+    p.start_build("handoff")
+    allowed = guard({"tool_name": "Write", "tool_input": {"file_path": "src/app.py", "content": "x"}}, stage="auto", root=str(tmp_path))
+    assert allowed.allow and allowed.stage == "build"
