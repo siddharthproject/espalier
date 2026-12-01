@@ -85,6 +85,9 @@ def parse_feature(text: str, file: str = "") -> list[Scenario]:
         if head == "Background":
             current, target, pending_tags = None, background, []
             continue
+        if head in ("Scenario Outline", "Scenario Template"):
+            raise ValueError(f"line {number}: 'Scenario Outline' isn't supported yet (it would be skipped, and a skipped "
+                             "scenario is a scenario that never ran). Write each example as its own Scenario.")
         if head in ("Scenario", "Example"):
             current = Scenario(name=rest.strip(), file=file, line=number, tags=pending_tags, feature=feature,
                                steps=[Step(s.keyword, s.text, s.line) for s in background])

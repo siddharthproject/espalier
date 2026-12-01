@@ -283,7 +283,7 @@ class _Handler(BaseHTTPRequestHandler):
                 case _:
                     self._json({"error": "unknown request"}, HTTPStatus.NOT_FOUND)
                     return
-        except (WorkspaceError, DesignError, KeyError) as exc:
+        except (WorkspaceError, DesignError, KeyError, ValueError) as exc:
             self._json({"error": str(exc)}, HTTPStatus.BAD_REQUEST)
             return
         except Exception as exc:  # noqa: BLE001 — show unexpected errors in the UI

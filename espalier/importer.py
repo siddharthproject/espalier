@@ -301,6 +301,10 @@ def _label(name: str) -> str:
 def analyze(root: Path, entry: str | None = None, flow: str | None = None) -> ImportPlan:
     """Work out the import without writing anything: the preview a person approves."""
     root = root.resolve()
+    if root == Path(root.anchor) or root in (Path.home().resolve(), Path.home().resolve().parent):
+        return ImportPlan(root=str(root), flow="", code=".", tests=[], entry=None, entry_candidates=[], notes=[
+            f"{root} is your home folder or the top of a disk, not a project. Open the folder of one project "
+            "(the one with its own code and tests) and import that."])
     outer = enclosing_project(root)
     if outer is not None:
         return ImportPlan(root=str(root), flow="", code=".", tests=[], entry=None, entry_candidates=[], notes=[
@@ -476,8 +480,9 @@ def apply(plan: ImportPlan) -> dict:
     backup = root / ".espalier" / "import" / "backup"
     files = sorted({m["file"] for m in plan.markers})
     for f in files:
-        (backup / f).parent.mkdir(parents=True, exist_ok=True)
-        shutil.copy2(root / f, backup / f)
+        if not (backup / f).exists():  # keep the first backup: a second import must not replace your original with a marked copy
+            (backup / f).parent.mkdir(parents=True, exist_ok=True)
+            shutil.copy2(root / f, backup / f)
     marked = {k for k, f in funcs.items() if f.marked}
     changed = _add_markers(root, plan.markers, marked)
     after = _run_tests(root, plan.tests)
@@ -487,8 +492,11 @@ def apply(plan: ImportPlan) -> dict:
         return {"ok": False, "message": f"The tests changed after adding markers ({before[1]!r} → {after[1]!r}), so the "
                                         "markers were taken out again and nothing else was written.",
                 "tests_before": before[1], "tests_after": after[1]}
+    yours = {rel for rel in plan.designs if (root / rel).exists()}  # designs that were there before this import
     project = Project.init(root, flow=plan.flow, code=plan.code)
     for rel, text in plan.designs.items():
+        if rel in yours:
+            continue  # a design that already exists is yours (rules, edits): importing again never overwrites it
         (root / rel).parent.mkdir(parents=True, exist_ok=True)
         (root / rel).write_text(text)
     harness = root / project.config["harness"]

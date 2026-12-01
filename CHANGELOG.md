@@ -6,6 +6,12 @@ comes from where there is one.
 ## 2026-12-01 · Design and build with your agent, held to the design
 
 ### Fixed
+- **Compiler and import hardening, found by simulation.** A compile that runs too long (a harness that loops, sleeps or waits for input)
+  is stopped after `compile_timeout` seconds (default 900) with a plain message, its whole process group is killed (no orphan compiles
+  overwriting newer receipts), and it can no longer read your terminal. A half-written cache, receipt or build state no longer bricks the
+  project. If the fresh-process replay can't run, the receipt now says determinism wasn't verified (it used to pass silently). A
+  `Scenario Outline` is refused with a clear message instead of being skipped and passing. Importing twice no longer overwrites your design
+  edits or your original backup, and importing a home folder or disk root is refused. Studio import errors are messages, not server errors.
 - **Compile status could be wrong; found by simulation.** Edits to a helper beside your checks (e.g. `checks/fakes.py`) and to data
   files in your code now count as drift (before, the studio said "compiled ✓" while `--fresh` failed). An edit made *during* a
   compile is no longer recorded as seen. A compile killed halfway no longer leaves a stuck "found problems" with no boxes: Compile

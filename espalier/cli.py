@@ -83,6 +83,11 @@ def main(argv: list[str] | None = None) -> int:
             replay=check_replay(d, _from_portable(_portable(spans)), again) if again is not None else None,
             unexercised=unexercised_edges(d, conformance) if spans else [], harness_ran=bool(args.harness),
         )
+        if args.harness and again is None and not args.no_replay and _REPLAY.get("error"):
+            whole = next((n for n in receipts[d.flow].nodes if n.node_id == d.flow), None)
+            if whole is not None:  # determinism is the point: never let a skipped replay pass silently
+                whole.warnings.append("the replay in a separate process could not run, so the two runs were not compared "
+                                      f"(determinism not verified): {_REPLAY['error']}")
         if d is design and args.rules and Path(args.rules).is_file():
             whole = next((n for n in receipts[d.flow].nodes if n.node_id == d.flow), None)
             for line in _identity_lint(Path(args.rules)):
@@ -375,7 +380,12 @@ def scenario_results(files: list[Path], steps_path: Path | None, designs: dict[s
     results = []
     for file in files:
         name = str(file.resolve().relative_to(root.resolve())) if root else str(file)
-        for scenario in parse_feature(file.read_text(), name):
+        try:
+            found = parse_feature(file.read_text(), name)
+        except ValueError as exc:
+            print(f"{name}: {exc}", file=sys.stderr)
+            return 2
+        for scenario in found:
             if only and scenario.id not in only:
                 continue
             runs = [run_scenario(scenario, steps, designs, rules) for _ in range(max(1, repeat))]
@@ -428,6 +438,9 @@ def _from_portable(rows: list[dict[str, Any]]) -> list[annotate.Span]:
                           end_seq=r["end_seq"], output=r["output"], error=r["error"], branch=r["branch"]) for r in rows]
 
 
+_REPLAY: dict[str, str] = {}  # why the fresh-process replay could not run, if it couldn't
+
+
 def _record_elsewhere(args: argparse.Namespace) -> list[annotate.Span] | None:
     """Record again in a separate Python process with a different hash seed, so state left behind in this
     process (caches, module globals, set and dict order) can't make the two recordings agree by accident."""
@@ -439,10 +452,10 @@ def _record_elsewhere(args: argparse.Namespace) -> list[annotate.Span] | None:
         env = {**os.environ, "PYTHONHASHSEED": str((args.seed * 7919 + 1) % 4294967295)}
         done = subprocess.run([sys.executable, "-m", "espalier.cli", "record", "--harness", str(args.harness),
                                "--cases", str(args.cases), "--seed", str(args.seed), "--out", str(out)],
-                              capture_output=True, text=True, env=env, cwd=os.getcwd(), timeout=600)
+                              capture_output=True, text=True, env=env, cwd=os.getcwd(), timeout=600, stdin=subprocess.DEVNULL)
         if done.returncode != 0 or not out.exists():
-            print(f"Espalier: the replay could not run in a separate process: "
-                  f"{(done.stderr.strip().splitlines() or ['?'])[-1]}", file=sys.stderr)
+            _REPLAY["error"] = (done.stderr.strip().splitlines() or ["?"])[-1]
+            print(f"Espalier: the replay could not run in a separate process: {_REPLAY['error']}", file=sys.stderr)
             return None
         return _from_portable(json.loads(out.read_text()))
 

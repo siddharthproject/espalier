@@ -23,6 +23,7 @@ import json
 import os
 import re
 import shlex
+import signal
 import shutil
 import subprocess
 import sys
@@ -532,14 +533,14 @@ class Project:
         key = self.inputs_key(flow, cases)
         src_key = self.inputs_key(flow, cases, compiler=False)  # taken before the run: an edit made during it must show as drift
         cache = out / "cache.json"
-        cached = json.loads(cache.read_text()) if cache.exists() and not fresh else {}
+        cached = _read_json(cache) if cache.exists() and not fresh else {}
         if cached.get("key") == key and "summary" in cached and (out / "receipt.json").exists():
             summary = {**cached["summary"], "cached": True}  # nothing it depends on changed: reuse the compile
         else:
             summary = self._check(flow, cases)
             out.mkdir(parents=True, exist_ok=True)
             if "error" not in summary:
-                cache.write_text(json.dumps({"key": key, "src_key": src_key, "summary": summary}, default=str))
+                _write_atomic(cache, json.dumps({"key": key, "src_key": src_key, "summary": summary}, default=str))
                 (out / "error.txt").unlink(missing_ok=True)
             else:  # the compiler couldn't run (import error, missing module): remember why, so the studio can say so
                 (out / "error.txt").write_text(str(summary.get("error", ""))[-600:])
@@ -625,7 +626,21 @@ class Project:
         for stale in ("receipt.json", "receipt.md", "receipt.html", "trace.jsonl"):
             (out / stale).unlink(missing_ok=True)  # a crashed run must not leave the last receipt looking current
         env = {**os.environ, "PYTHONPATH": os.pathsep.join([str(PACKAGE_ROOT), str(self.root), os.environ.get("PYTHONPATH", "")])}
-        done = subprocess.run(args, capture_output=True, text=True, cwd=self.root, env=env, timeout=900)
+        limit = int(self.config.get("compile_timeout") or 900)
+        proc = subprocess.Popen(args, stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True, cwd=self.root, env=env,
+                                stdin=subprocess.DEVNULL, start_new_session=True)  # its own process group, so we can stop all of it
+        try:
+            stdout, stderr = proc.communicate(timeout=limit)
+        except subprocess.TimeoutExpired:
+            try:
+                os.killpg(proc.pid, signal.SIGKILL)  # the compiler and the replay it started
+            except OSError:
+                pass
+            proc.communicate()
+            return {"flow": flow, "passed": False, "nodes": [], "problems": [], "error": (
+                f"the compile ran longer than {limit} seconds and was stopped. A harness that loops, sleeps or waits for "
+                "input never finishes; make it return, or raise `compile_timeout` in espalier.json.")}
+        done = subprocess.CompletedProcess(args, proc.returncode, stdout, stderr)
         summary_path = out / "receipt.json"
         if not summary_path.exists() or summary_path.stat().st_mtime < started or done.returncode not in (0, 1):
             error = (done.stderr or done.stdout).strip().splitlines()
@@ -660,13 +675,16 @@ class Project:
 
     def last_check(self, flow: str) -> dict[str, Any] | None:
         path = self.state / "receipts" / flow / "receipt.json"
-        return json.loads(path.read_text()) if path.exists() else None
+        return _read_json(path) or None
 
     # --- building -------------------------------------------------------------------
 
     def build_state(self) -> BuildState:
         path = self.state / "build" / "state.json"
-        return BuildState(**json.loads(path.read_text())) if path.exists() else BuildState()
+        try:
+            return BuildState(**json.loads(path.read_text())) if path.exists() else BuildState()
+        except (ValueError, TypeError, OSError):
+            return BuildState()  # a half-written file is a fresh start, not a crash
 
     def _set_build(self, **changes: Any) -> BuildState:
         state = self.build_state()
@@ -2381,6 +2399,15 @@ def _step_table(design: Design) -> str:
 
 
 _AGENT_NAMES = {"claude": "Claude Code", "codex": "Codex", "handoff": "your agent"}
+def _read_json(path: Path) -> dict[str, Any]:
+    """A JSON object from ``path``, or {} when it is missing, half-written or not an object."""
+    try:
+        data = json.loads(path.read_text())
+    except (OSError, ValueError):
+        return {}
+    return data if isinstance(data, dict) else {}
+
+
 def _write_atomic(path: Path, text: str) -> None:
     """Write so a reader (the guard hook, the studio) never sees a half-written file."""
     tmp = path.with_name(path.name + f".{os.getpid()}.tmp")

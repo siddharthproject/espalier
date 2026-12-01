@@ -87,3 +87,32 @@ def test_an_import_that_would_change_the_tests_is_rolled_back(tmp_path, monkeypa
     result = importer.apply(importer.analyze(tmp_path))
     assert not result["ok"] and "taken out again" in result["message"]
     assert (tmp_path / "app.py").read_text() == original and not (tmp_path / "espalier.json").exists()
+
+
+def test_importing_twice_keeps_your_design_edits_and_the_first_backup(tmp_path):
+    from espalier.importer import analyze, apply
+    app = tmp_path / "app"
+    app.mkdir()
+    (app / "shop.py").write_text("def price(x):\n    return x * 2\n\n\ndef run(x):\n    return price(x)\n")
+    (app / "test_shop.py").write_text("from shop import run\n\n\ndef test_run():\n    assert run(2) == 4\n")
+    assert apply(analyze(app))["ok"]
+    original = (app / ".espalier" / "import" / "backup" / "shop.py").read_text()
+    design = app / "design" / "shop.mmd"
+    design.write_text(design.read_text() + "%% rule: my own rule\n")
+    apply(analyze(app))
+    assert "my own rule" in design.read_text()
+    assert (app / ".espalier" / "import" / "backup" / "shop.py").read_text() == original  # still the unmarked original
+
+
+def test_importing_a_home_folder_or_disk_root_is_refused(tmp_path):
+    from pathlib import Path
+    from espalier.importer import analyze
+    plan = analyze(Path.home())
+    assert plan.entry is None and "home folder" in " ".join(plan.notes)
+
+
+def test_scenario_outline_is_refused_not_silently_skipped():
+    import pytest
+    from espalier.scenarios import parse_feature
+    with pytest.raises(ValueError, match="Scenario Outline"):
+        parse_feature("Feature: f\n\n  Scenario Outline: a\n    Given <x>\n    Then it succeeds\n")
