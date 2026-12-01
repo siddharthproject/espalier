@@ -1209,8 +1209,9 @@ function simpleState(){
   if(["running","compiling","checking"].includes(b)) return {text:"Building…"};
   if(b==="waiting_for_agent") return {text:"The agent is building"};
   const n = y.design_changes || 0, saved = S.unsaved ? "not saved as a version yet" : `saved as v${last?.number ?? "?"}`;
-  if(y.design_drift) return {text: !y.has_code ? `New: ${d.steps.length} steps, not built yet` : `${n} design change${n===1?"":"s"} not built yet`, build: n && y.has_code ? `Build ${n} change${n>1?"s":""}` : "Build"};
-  if(!y.compile_fresh) return {text: y.auto_compile ? "Compiling the changes…" : "The code or checks changed since the last compile", compile: !y.auto_compile};
+  if(y.design_drift) return {text: !y.has_code ? `New: ${d.steps.length} steps, not built yet` : `${n} design change${n===1?"s":""} not built yet`, build: n && y.has_code ? `Build ${n} change${n>1?"s":""}` : "Build",
+    compile: y.has_code && !y.compile_fresh};  // code that already exists can be compiled even while the design moved (you edited both by hand)
+  if(!y.compile_fresh) return {text: y.compile_error ? `The compiler couldn't run: ${y.compile_error}` : y.auto_compile ? "Compiling the changes…" : "The code or checks changed since the last compile", title: y.compile_error || "", compile: true};
   if(!y.compile_passed) return {text:"Compiled: it found problems (see the red boxes)"};
   return {text:`Built and compiled ✓ · ${saved}`, save: !!S.unsaved && !busy};
 }

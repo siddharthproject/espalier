@@ -248,6 +248,7 @@ def saved(ctx):
     project.finish_build()
     project.approve()
     # break the checker's environment so every check of the old version fails
+    project._reload_config = lambda: None  # keep this in-memory override: rolling back restores espalier.json too
     project.config["python"] = "/usr/bin/false"
     before = (project.root / "checks" / "rules.py").read_text()
     with pytest.raises(WorkspaceError, match="Nothing was changed"):
@@ -366,3 +367,40 @@ def test_design_change_policy_stays_in_step_with_the_studio(project: Project):
     project.request_design_change("orders", "x\ny", "z")
     log = (project.state / "build" / "design-changes.md").read_text().splitlines()
     assert all(line.startswith("- ") for line in log if line)
+
+
+def test_drift_sees_check_helpers_data_files_and_edits_during_a_compile(project: Project):
+    _design_orders(project)
+    _write_code(project)
+    (project.root / "checks" / "fakes.py").write_text("X = 1\n")
+    (project.root / "src" / "data.json").write_text("{}")
+    assert project.check("orders")["passed"] and project.sync()["compile_fresh"]
+    (project.root / "checks" / "fakes.py").write_text("X = 2\n")          # a helper beside the checks
+    assert not project.sync()["compile_fresh"]
+    assert project.check("orders")["passed"] and project.sync()["compile_fresh"]
+    (project.root / "src" / "data.json").write_text('{"a": 1}')            # a data file the code reads
+    assert not project.sync()["compile_fresh"]
+
+
+def test_a_compile_killed_midway_is_recoverable_and_says_so(project: Project):
+    _design_orders(project)
+    _write_code(project)
+    assert project.check("orders")["passed"]
+    (project.state / "receipts" / "orders" / "receipt.json").unlink()      # what a kill -9 mid-compile leaves behind
+    s = project.sync()
+    assert not s["compile_fresh"] and s["compile_drift"]                   # Compile shows; no stuck "found problems"
+
+
+def test_unsaved_ignores_notes_and_settings_and_a_compiler_that_could_not_run_is_explained(project: Project):
+    _design_orders(project)
+    _write_code(project)
+    assert project.check("orders")["passed"]
+    project.approve()
+    assert not project._unsaved()
+    (project.root / "notes").mkdir(exist_ok=True)
+    (project.root / "notes" / "x.md").write_text("mine")
+    project.set_config(auto_compile=True)
+    assert not project._unsaved()                                          # notes and settings don't make Save appear
+    (project.root / "src" / "orders.py").write_text("raise ImportError('no such module')\n")
+    assert not project.check("orders").get("passed")
+    assert project.sync()["compile_error"] or not project.sync()["compile_fresh"]

@@ -6,6 +6,12 @@ comes from where there is one.
 ## 2026-12-01 · Design and build with your agent, held to the design
 
 ### Fixed
+- **Compile status could be wrong; found by simulation.** Edits to a helper beside your checks (e.g. `checks/fakes.py`) and to data
+  files in your code now count as drift (before, the studio said "compiled ✓" while `--fresh` failed). An edit made *during* a
+  compile is no longer recorded as seen. A compile killed halfway no longer leaves a stuck "found problems" with no boxes: Compile
+  shows again. When the compiler can't run (an import error, a missing module) the bar says why. If you changed both the design and
+  the code by hand, Compile shows next to Build. *Save version* no longer appears for a changed note or setting. The studio reloads
+  `espalier.json` when you edit it elsewhere. A design that can't be read is a message, not a traceback.
 - **Design-change fence: holes found by simulation.** The agent can no longer edit `espalier.json` (which holds the ask/auto
   setting) during a build, plan or verify; `Design/`, `DESIGN/` and `design/../design/` count as the design folder (macOS
   ignores case); planning really is inner layers only; `--designs ./design` or an absolute path no longer disables the fence;

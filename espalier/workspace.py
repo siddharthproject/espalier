@@ -123,6 +123,19 @@ class Project:
             (self.state / sub).mkdir(parents=True, exist_ok=True)
         self._lock = threading.Lock()
 
+    def _reload_config(self) -> None:
+        """Pick up edits made to espalier.json outside this process (the studio is long-lived)."""
+        for name in (CONFIG_FILE, OLD_CONFIG_FILE):
+            path = self.root / name
+            if path.exists():
+                try:
+                    loaded = json.loads(path.read_text())
+                except (OSError, ValueError):
+                    return
+                if isinstance(loaded, dict):
+                    self.config = {**DEFAULTS, **loaded}
+                return
+
     # --- setup ----------------------------------------------------------------------
 
     @classmethod
@@ -432,11 +445,7 @@ class Project:
         import hashlib
         import platform
         h = hashlib.sha256()
-        files = [self.design_path(n) for n in [flow, *self.layers(flow)]]
-        files += [self.design_path(flow).with_suffix(".feature")]
-        files += [self.root / self.config[k] for k in ("rules", "harness", "steps")]
-        code = self.root / self.config["code"]
-        files += sorted(code.rglob("*.py")) if code.is_dir() else [code]
+        files = self._input_files(flow)
         if compiler:
             files += sorted((PACKAGE_ROOT / "espalier").glob("*.py"))
         for f in files:
@@ -487,6 +496,7 @@ class Project:
         """Where the project stands: has the design moved since the code was built (needs a build), have the code,
         checks or compiler moved since the last compile (needs a compile), or is everything in step."""
         import hashlib
+        self._reload_config()
         flows = self.flows()
         fresh = bool(flows) and all(self._source_current(f) for f in flows)  # the compile saw today's design, code and checks
         passed = fresh and all((self.last_check(f) or {}).get("passed") for f in flows)
@@ -499,9 +509,17 @@ class Project:
         changes = sum(len(self._safe(lambda n=n: self.changes_since_built(n), [])) for n in self.designs())
         has_code = bool(markers)
         key = hashlib.sha256("|".join(self.inputs_key(f) for f in flows).encode()).hexdigest()[:16]
-        return {"design_changes": changes, "design_drift": changes > 0 or not has_code, "has_code": has_code,
+        errors = [(self.state / "receipts" / f / "error.txt") for f in flows]
+        why = next((e.read_text().strip().splitlines()[-1] for e in errors if e.exists() and e.read_text().strip()), "")
+        return {"design_changes": changes, "design_drift": changes > 0 or not has_code, "has_code": has_code, "compile_error": why,
                 "compile_fresh": fresh, "compile_passed": passed, "compile_drift": has_code and not fresh,
                 "auto_compile": bool(self.config.get("auto_compile")), "key": key}
+
+    def _unsaved(self) -> bool:
+        """Is there anything a version would record? (Notes, the README and settings alone don't count.)"""
+        files = self._safe(self._changed_files, [])
+        other = set(self._review(files, []).get("other_files", [])) if files else set()
+        return any(f not in other and f not in (CONFIG_FILE, ".gitignore", *AGENT_FILES) for f in files)
 
     def _check_flow(self, flow: str, cases: int | None = None, mutate: bool | None = None, fresh: bool = False) -> dict[str, Any]:
         """Compile one flow: run the code against its design. Returns the receipt summary (also saved to disk).
@@ -509,17 +527,22 @@ class Project:
         With a mutation gate (``"mutation_gate": 1.0`` in espalier.json, or ``mutate=True``), a compile that passes
         then plants small bugs in every box and fails unless the compile catches at least that share of them.
         """
+        self._reload_config()
         out = self.state / "receipts" / flow
         key = self.inputs_key(flow, cases)
+        src_key = self.inputs_key(flow, cases, compiler=False)  # taken before the run: an edit made during it must show as drift
         cache = out / "cache.json"
         cached = json.loads(cache.read_text()) if cache.exists() and not fresh else {}
         if cached.get("key") == key and "summary" in cached and (out / "receipt.json").exists():
             summary = {**cached["summary"], "cached": True}  # nothing it depends on changed: reuse the compile
         else:
             summary = self._check(flow, cases)
+            out.mkdir(parents=True, exist_ok=True)
             if "error" not in summary:
-                out.mkdir(parents=True, exist_ok=True)
-                cache.write_text(json.dumps({"key": key, "src_key": self.inputs_key(flow, cases, compiler=False), "summary": summary}, default=str))
+                cache.write_text(json.dumps({"key": key, "src_key": src_key, "summary": summary}, default=str))
+                (out / "error.txt").unlink(missing_ok=True)
+            else:  # the compiler couldn't run (import error, missing module): remember why, so the studio can say so
+                (out / "error.txt").write_text(str(summary.get("error", ""))[-600:])
         gate = self.config.get("mutation_gate")
         if mutate is True and gate is None:
             gate = 1.0
@@ -1087,7 +1110,7 @@ class Project:
         state = self.build_state()
         if state.status != "ready":
             # no agent build is waiting, but code you wrote or imported may compile: that can be recorded too
-            fresh = [f for f in self.flows() if (self.last_check(f) or {}).get("passed") and self._compiled_current(f)]
+            fresh = [f for f in self.flows() if (self.last_check(f) or {}).get("passed") and self._source_current(f)]
             if not self.flows() or len(fresh) != len(self.flows()):
                 raise WorkspaceError("nothing compiled to record yet: compile first (and fix what it reports)")
             files = self._changed_files()
@@ -1101,7 +1124,7 @@ class Project:
             first = not self._has_commits()  # a project's first version holds the whole project as it is
             state.files = files
             state.review = {} if first else self._review(files, [])
-        elif self._changed_files() != state.files or not all(self._compiled_current(f) for f in self.flows()):
+        elif self._changed_files() != state.files or not all(self._source_current(f) for f in self.flows()):
             # something changed since the build compiled (the agent answered a question, you edited the design):
             # compile again now, and record only if that compiles
             now = self._changed_files()
@@ -1147,17 +1170,33 @@ class Project:
             data = json.loads(cache.read_text())
         except (OSError, ValueError):
             return False
+        if not (self.state / "receipts" / flow / "receipt.json").exists():
+            return False  # a compile that was killed mid-run left no result: it still has to run
         now = self.inputs_key(flow, compiler=False)
         if "src_key" not in data and cache.stat().st_mtime >= self._newest_input(flow):
             data["src_key"] = now  # a compile from before watermarks that nothing has touched since: adopt it
             cache.write_text(json.dumps(data, default=str))
         return data.get("src_key") == now
 
-    def _newest_input(self, flow: str) -> float:
-        files = [self.design_path(n) for n in [flow, *self.layers(flow)]] + [self.design_path(flow).with_suffix(".feature")]
-        files += [self.root / self.config[k] for k in ("rules", "harness", "steps")]
+    def _input_files(self, flow: str) -> list[Path]:
+        """Everything a compile of ``flow`` reads from the project: designs, scenarios, the checks (and any helper
+        module beside them), and every file of the code (data files too, not only .py)."""
+        files = [self.design_path(n) for n in [flow, *self.layers(flow)]]
+        files += [self.design_path(flow).with_suffix(".feature")]
+        folders = set()
+        for k in ("rules", "harness", "steps"):
+            path = self.root / self.config[k]
+            files.append(path)
+            if path.parent != self.root:
+                folders.add(path.parent)
+        for folder in sorted(folders):
+            files += sorted(p for p in folder.rglob("*") if p.is_file() and p.suffix != ".pyc")
         code = self.root / self.config["code"]
-        files += sorted(code.rglob("*.py")) if code.is_dir() else [code]
+        files += sorted(p for p in code.rglob("*") if p.is_file() and p.suffix != ".pyc") if code.is_dir() else [code]
+        return [f for f in dict.fromkeys(files) if "__pycache__" not in f.parts and not any(part.startswith(".") for part in f.relative_to(self.root).parts)]
+
+    def _newest_input(self, flow: str) -> float:
+        files = self._input_files(flow)
         return max((f.stat().st_mtime for f in files if f.is_file() and "__pycache__" not in f.parts), default=0.0)
 
     def _compiled_current(self, flow: str) -> bool:
@@ -1998,6 +2037,7 @@ class Project:
     # --- summary for the studio -----------------------------------------------------
 
     def snapshot(self) -> dict[str, Any]:
+        self._reload_config()
         flows = []
         for flow in self.flows():
             entry = self._design_entry(flow, self.last_check(flow))
@@ -2020,7 +2060,7 @@ class Project:
             "lifecycle": self._safe(self.lifecycle, None), "agent_status": self.agent_status(),
             "design_problems": self._safe(self.design_format_problems, []),
             "studio": self.studio_data(), "sync": self._safe(self.sync, {}),
-            "unsaved": bool(self._safe(self._changed_files, [])),  # something differs from the last saved version
+            "unsaved": self._unsaved(),  # code, design, scenarios or checks differ from the last saved version
             "design_changes": {"mode": self.design_change_mode(), "request": self.design_request()},
             "talked": (self.state / "chat" / "design-prompt.md").exists(),  # a conversation was started here before
         }

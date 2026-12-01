@@ -38,11 +38,15 @@ def main(argv: list[str] | None = None) -> int:
         return 0
     if args.command not in ("compile", "check"):
         return 2
+    try:
+        design = load_design(args.design)
+        layers = discover_layers(design, args.design)
+    except Exception as exc:  # noqa: BLE001 - a design that doesn't parse is a message, not a traceback
+        print(f"The design can't be read: {exc}", file=sys.stderr)
+        return 2
     args.out.mkdir(parents=True, exist_ok=True)
     for stale in ("receipt.md", "receipt.html", "receipt.json", "trace.jsonl", *[p.name for p in args.out.glob("layer-*.html")]):
         (args.out / stale).unlink(missing_ok=True)  # never leave an old receipt to be mistaken for this run's
-    design = load_design(args.design)
-    layers = discover_layers(design, args.design)
     why_varies = propagate_nondeterminism(design, layers)
     designs = [design, *layers]
 
