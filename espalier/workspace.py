@@ -1136,9 +1136,21 @@ class Project:
         """The last compile saw this design, code and checks exactly (a newer compiler alone doesn't count as drift)."""
         cache = self.state / "receipts" / flow / "cache.json"
         try:
-            return json.loads(cache.read_text()).get("src_key") == self.inputs_key(flow, compiler=False)
+            data = json.loads(cache.read_text())
         except (OSError, ValueError):
             return False
+        now = self.inputs_key(flow, compiler=False)
+        if "src_key" not in data and cache.stat().st_mtime >= self._newest_input(flow):
+            data["src_key"] = now  # a compile from before watermarks that nothing has touched since: adopt it
+            cache.write_text(json.dumps(data, default=str))
+        return data.get("src_key") == now
+
+    def _newest_input(self, flow: str) -> float:
+        files = [self.design_path(n) for n in [flow, *self.layers(flow)]] + [self.design_path(flow).with_suffix(".feature")]
+        files += [self.root / self.config[k] for k in ("rules", "harness", "steps")]
+        code = self.root / self.config["code"]
+        files += sorted(code.rglob("*.py")) if code.is_dir() else [code]
+        return max((f.stat().st_mtime for f in files if f.is_file() and "__pycache__" not in f.parts), default=0.0)
 
     def _compiled_current(self, flow: str) -> bool:
         """The last compile of this flow saw exactly what is on disk now."""
